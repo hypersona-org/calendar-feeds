@@ -85,7 +85,8 @@ export class Calendars {
     }))
     this.plan()
     // Read last: Hypersona may just have said that a persona is no longer connected.
-    return { personas: people.personas(since) ?? [], calendars: calendars.flat() }
+    // Hypersona gives the calendars in no particular order.
+    return { personas: people.personas(since) ?? [], calendars: calendars.flat().toSorted((a, b) => a.name.localeCompare(b.name, 'en')) }
   }
 
   async details(since: number, id: string): Promise<CalendarDetails | 'not_found' | undefined> {

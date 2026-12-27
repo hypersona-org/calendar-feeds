@@ -87,6 +87,11 @@ describe('following a calendar', () => {
     expect(storages.all(family)).toHaveLength(2)
   })
 
+  it('shows the calendars by name', async () => {
+    for (const name of ['work', 'Club', 'school']) await page.add(LINK, { name })
+    expect((await page.home()).calendars.map(({ name }) => name)).toEqual(['Club', 'school', 'work'])
+  })
+
   it('knows the Belgian public holidays without asking a website', async () => {
     await page.add(HOLIDAYS_LINK, { name: 'Holidays' })
     expect(world.opened).toEqual([])
