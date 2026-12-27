@@ -10,7 +10,7 @@ Calendar Feeds, at calendars.hypersona.org, reads the calendars you follow and w
 ## In short
 
 - Your calendars, their links and their events are kept in your own Hypersona, not here.
-- Here we keep only which personas you connected and how their last update went, in the European Union, in a database of your own.
+- Here we keep your identifier at Hypersona, which personas you connected, how their last update went, and when you last signed out or opened a link. That is in the European Union, in a database of your own.
 - We do not sell it, show ads, build a profile of you or train AI on it.
 - There is no tracking and there are no analytics.
 - You can take the app's access back in Hypersona at any time.
@@ -38,7 +38,7 @@ We need your identifier, your personas, how their updates go, when you signed ou
 
 ## What is in your Hypersona
 
-Everything about your calendars is in the persona you chose: each calendar's name, link, folder, colour and time zone, whether it is paused, how its last ten updates went, a note of what the app read last, and the events themselves. It falls under the Hypersona Privacy Policy. You decide there which other apps may see it.
+Everything about your calendars is in the persona you chose: each calendar's name, link, folder, colour and time zone, whether it is paused, how its last ten updates went, which of its events come next, a note of what the app read last, and the events themselves. It falls under the Hypersona Privacy Policy. You decide there which other apps may see it.
 
 ## What passes through
 
@@ -56,7 +56,7 @@ The app does this also while you are away. You allow that on Hypersona's approva
 
 - **Stop following a calendar** in the app. You choose whether its events stay in your Hypersona.
 - **Take the access back** in Hypersona. The app can then no longer read or change anything there, and stops updating. After 30 days we remove that persona here.
-- **Have everything removed here.** Take the access of every persona back in Hypersona, and your database is gone after 30 days. To have it done sooner, write to privacy@hypersona.org. What is in your Hypersona stays yours, and you can export or delete it there.
+- **Have everything removed here.** Take the access of every persona back in Hypersona, and your database is gone after 30 days. What is in your Hypersona stays yours, and you can export or delete it there.
 - You can also ask for a copy, a correction or a limit, or object. We answer within one month.
 - You can complain to the Belgian Data Protection Authority (Gegevensbeschermingsautoriteit), Drukpersstraat 35, 1000 Brussel, or to the authority where you live.
 
