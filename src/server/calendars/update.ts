@@ -90,9 +90,12 @@ function isKnown(reading: Reading, note: Note | undefined, now: number): boolean
   return note.doubtful === undefined || now - note.doubtful < PATIENCE
 }
 
+/** By their characters alone, so that the order is the same wherever this runs. */
+const byCode = (one: string, other: string): number => (one < other ? -1 : Number(one > other))
+
 /** The same for every calendar that says the same, in whatever order and under whatever names. */
 function digestOf({ events, unreadable }: Reading): string {
-  return hash([unreadable, ...events.map(printOf).sort()].join(' '))
+  return hash([unreadable, ...events.map(printOf).sort(byCode)].join(' '))
 }
 
 /**
