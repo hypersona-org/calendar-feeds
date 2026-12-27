@@ -1,28 +1,26 @@
 /**
- * Brings a calendar's events up to date: it reads the calendar's link, works out what changed since the last time and
- * writes that to the person's Hypersona. It may be broken off at any moment. What was written is remembered at once, so
- * the next update goes on where this one stopped.
+ * Brings a calendar's events up to date: it reads the calendar's link, compares that with the events in the person's
+ * Hypersona and writes what changed. The events there are all it compares with, so nothing about them is kept here, and
+ * an update that was broken off is simply done again. A calendar that says the same as the last time costs no more than
+ * reading its link.
  */
-import { createHash, randomInt } from 'node:crypto'
+import { randomInt } from 'node:crypto'
 import { HOLIDAYS_LINK, type LinkProblem } from '../../shared/api.ts'
 import { belgianHolidays } from '../calendar/holidays.ts'
 import { CalendarError, readCalendar, type CalendarEvent, type Reading } from '../calendar/read.ts'
 import { openLink, type Internet, type Version } from '../link/open.ts'
 import { OWN_DOMAINS } from '../link/source.ts'
-import { keptOf, planUpdate, type Kept } from '../update/plan.ts'
-import { DAY } from './agenda.ts'
+import { keptOf, PATIENCE, planUpdate, printOf } from '../update/plan.ts'
+import { DAY, upcomingOf } from './agenda.ts'
+import { failureOf, hash, isSame, noteOf, REMOVING, tokenOf, totalOf, withFailure, withSuccess, zoneOf, type Note } from './going.ts'
 import { parallel } from './parallel.ts'
 import { dataOf, eventOf, type PersonaStorage, type SyncedCalendar } from './storage.ts'
-import type { CalendarStore, KeptEvent, Row } from './store.ts'
 
 const MINUTE = 60_000
-const HOUR = 60 * MINUTE
 /** Events of one calendar. */
 export const MOST_EVENTS = 2_000
-/** After this long without a calendar behind it, a link is no longer tried. */
-const PATIENCE = 14 * DAY
-/** What a website says when the link itself is wrong. A website that is only down says none of these. */
-const WRONG_LINK = new Set<LinkProblem>(['not_a_link', 'not_public', 'not_a_calendar', 'gone', 'not_shared', 'too_large'])
+/** The events that come next are worked out again after this long, also when the calendar did not change. */
+const FRESH = 7 * DAY
 
 export type Read = { reading: Reading, version: Version | undefined } | { problem: LinkProblem } | 'unchanged'
 
@@ -43,54 +41,93 @@ export async function readLink(link: string, { internet, now, timeZone, version 
   }
 }
 
-/** Whether the person has to replace the link: it was wrong for a day, or nothing came from it for two weeks. */
-export function needsLink({ problem, failing }: Pick<Row, 'problem' | 'failing'>, now: number): boolean {
-  if (problem === undefined || failing === undefined) return false
-  return now - failing >= (WRONG_LINK.has(problem) ? DAY : PATIENCE)
-}
-
 export interface Surroundings {
-  store: CalendarStore
   internet: Internet
   now: () => number
   /** Whether the person wants something else by now. Then nothing more is written, and the next update goes on. */
   stopped: () => boolean
 }
 
-/** One update of one calendar, whose link is in `synced`. */
-export async function update(row: Row, synced: SyncedCalendar, storage: PersonaStorage, { store, internet, now, stopped }: Surroundings): Promise<void> {
-  const { id, timeZone } = row
-  const read = await readLink(synced.data.link, { internet, now: now(), timeZone, version: row.settled ? row.version : undefined })
+/** An event with the address it has in Hypersona. */
+interface Held { event: CalendarEvent, resource: string }
+
+export async function update({ resource, data }: SyncedCalendar, storage: PersonaStorage, { internet, now, stopped }: Surroundings): Promise<void> {
+  const timeZone = zoneOf(data)
+  const failure = failureOf(data)
+  const noted = noteOf(data)
+  // What was not all written has to be compared again, also when the website says that nothing changed.
+  const note = typeof noted === 'object' && failure?.problem !== 'not_saved' && now() - noted.at < FRESH ? noted : undefined
+  const read = await readLink(data.link, { internet, now: now(), timeZone, version: note?.doubtful === undefined ? note?.version : undefined })
   if (stopped()) return
-  if (read !== 'unchanged' && 'problem' in read) return failed(row, read.problem, store, now())
-  const told = { added: 0, changed: 0, removed: 0 }
-  let version = row.version
-  let doubtful: number | undefined
-  if (read !== 'unchanged') {
-    const { reading } = read
-    const events = reading.events.map(event => ({ ...event, key: hidden(id, event.key) }))
-    const unreadableNames = reading.unreadableNames.map(name => hidden(id, name))
-    if (!row.settled) await settle(row, events, storage, store)
-    const plan = planUpdate(store.events(id), { ...reading, events, unreadableNames }, new Date(now()), row.doubtful === undefined ? undefined : new Date(row.doubtful))
-    for (const { from, to } of plan.rename) store.rename(id, from, to)
-    await write(row, plan, storage, store, told, stopped)
-    if (stopped()) return
-    // A calendar that is not believed yet is read whole again.
-    version = plan.doubtful ? undefined : read.version
-    if (plan.doubtful) doubtful = row.doubtful ?? now()
+  if (read !== 'unchanged' && 'problem' in read) {
+    if (!failure || !isSame(failure.problem, read.problem)) await storage.changeCalendar(resource, { updates: withFailure(data, now(), read.problem) })
+    return
   }
-  store.tell(id, now(), told)
-  store.change(id, { version, doubtful, updated: now(), problem: undefined, failing: undefined, failures: 0, settled: true, due: soon(now()) })
+  if (read === 'unchanged' || isKnown(read.reading, note, now())) {
+    if (failure) await storage.changeCalendar(resource, latest => ({ updates: withSuccess(latest, now(), { added: 0, changed: 0, removed: 0, total: totalOf(latest) }) }))
+    return
+  }
+
+  const { reading, version } = read
+  const held = await heldBy(resource, reading, data.folder, storage)
+  // The person or another app put this link in the place of another: this is the calendar now, so it is believed at once.
+  const doubtful = noted === 'other' ? 0 : noted?.doubtful
+  const plan = planUpdate([...held.values()].map(({ event }) => keptOf(event)), reading, new Date(now()), doubtful === undefined ? undefined : new Date(doubtful))
+  const told = await write({ calendar: resource, folder: data.folder, held, plan, storage, stopped })
+  if (stopped()) return
+  const next: Note = plan.doubtful ? { digest: digestOf(reading), at: now(), doubtful: doubtful || now() } : { digest: digestOf(reading), at: now(), version }
+  const isNews = failure !== undefined || !data.updates?.length || told.added + told.changed + told.removed > 0
+  await storage.changeCalendar(resource, latest => latest.syncToken === REMOVING ? {} : ({
+    syncToken: tokenOf(data.link, next),
+    upcoming: upcomingOf([...held.values()], now(), timeZone).map(one => one.resource),
+    ...(isNews ? { updates: withSuccess(latest, now(), { ...told, total: held.size }) } : {}),
+  }))
 }
 
-async function write(row: Row, plan: ReturnType<typeof planUpdate>, storage: PersonaStorage, store: CalendarStore, told: { added: number, changed: number, removed: number }, stopped: () => boolean): Promise<void> {
-  const { id, resource, folder } = row
-  const kept = new Map(store.events(id).map(event => [event.key, event]))
-  // An event can be written while its answer gets lost. Should this be broken off, the next update looks for those.
-  if (plan.add.length + plan.change.length > 0) store.change(id, { settled: false })
-  const put = (event: CalendarEvent, at: string) => store.put(id, remembered(id, event, at))
-  const add = async (event: CalendarEvent) => put(event, await storage.addEvent(folder, dataOf(event, resource)))
+/** Whether a calendar says just what it said when it was last read, and there is nothing left to do about it. */
+function isKnown(reading: Reading, note: Note | undefined, now: number): boolean {
+  if (note === undefined || note.digest !== digestOf(reading)) return false
+  return note.doubtful === undefined || now - note.doubtful < PATIENCE
+}
 
+/** The same for every calendar that says the same, in whatever order and under whatever names. */
+function digestOf({ events, unreadable }: Reading): string {
+  return hash([unreadable, ...events.map(printOf).sort()].join(' '))
+}
+
+/**
+ * The events that a folder holds of a calendar, by their key. The events that name this calendar are its own. One that
+ * names a calendar that was removed is taken over when this calendar tells about it too. Any other stays as the person
+ * left it.
+ */
+async function heldBy(calendar: string, reading: Reading, folder: string, storage: PersonaStorage): Promise<Map<string, Held>> {
+  const all = (await storage.events(folder)).map(({ resource, data }) => ({ resource, event: eventOf(data), of: data.calendar }))
+  const held = new Map<string, Held>()
+  for (const { resource, event, of } of all) {
+    if (of === calendar && !held.has(event.key)) held.set(event.key, { resource, event })
+  }
+  const told = new Set(reading.events.map(({ key }) => key))
+  const others = new Map<string, Promise<boolean>>()
+  // An address outside this storage names no calendar that was here.
+  const isGone = (other: string) => {
+    if (!storage.holds(other)) return false
+    if (!others.has(other)) others.set(other, storage.calendar(other).then(found => found === undefined))
+    return others.get(other)!
+  }
+  for (const { resource, event, of } of all) {
+    if (of === undefined || of === calendar || held.has(event.key) || !told.has(event.key) || !await isGone(of)) continue
+    await storage.takeEvent(resource, calendar)
+    held.set(event.key, { resource, event })
+  }
+  return held
+}
+
+/** Writes a plan, and changes `held` to what the folder holds after it. */
+async function write({ calendar, folder, held, plan, storage, stopped }: { calendar: string, folder: string, held: Map<string, Held>, plan: ReturnType<typeof planUpdate>, storage: PersonaStorage, stopped: () => boolean }): Promise<{ added: number, changed: number, removed: number }> {
+  const told = { added: 0, changed: 0, removed: 0 }
+  const add = async (event: CalendarEvent) => {
+    held.set(event.key, { event, resource: await storage.addEvent(folder, dataOf(event, calendar)) })
+  }
   await parallel(plan.add, async (event) => {
     if (stopped()) return
     await add(event)
@@ -98,81 +135,21 @@ async function write(row: Row, plan: ReturnType<typeof planUpdate>, storage: Per
   })
   await parallel(plan.change, async (event) => {
     if (stopped()) return
-    const at = kept.get(event.key)!.resource
-    if (await storage.changeEvent(at, dataOf(event, resource))) put(event, at)
+    const { resource } = held.get(event.key)!
+    if (await storage.changeEvent(resource, dataOf(event, calendar))) held.set(event.key, { event, resource })
     else await add(event)
     told.changed++
   })
   await parallel(plan.remove, async (key) => {
     if (stopped()) return
-    await storage.removeEvent(kept.get(key)!.resource, resource)
-    store.forget(id, key)
+    await storage.removeEvent(held.get(key)!.resource, calendar)
+    held.delete(key)
     told.removed++
   })
+  return told
 }
 
-/**
- * Looks at what a folder already holds, before a calendar's first update and after one that was broken off, so that
- * nothing is added twice. What is remembered already stays as it is remembered. The events that name this calendar are
- * its own. One that names a calendar that was removed is taken over when this calendar tells about it too; any other
- * stays as the person left it.
- */
-async function settle(row: Row, events: CalendarEvent[], storage: PersonaStorage, store: CalendarStore): Promise<void> {
-  const told = new Set(events.map(({ key }) => key))
-  const others = new Map<string, Promise<boolean>>()
-  // An address outside this storage names no calendar that was here.
-  const isGone = (calendar: string) => {
-    if (!storage.holds(calendar)) return false
-    if (!others.has(calendar)) others.set(calendar, storage.calendar(calendar).then(found => found === undefined))
-    return others.get(calendar)!
-  }
-  const held = await storage.events(row.folder)
-  const there = new Set(held.map(({ resource }) => resource))
-  const kept = store.events(row.id).filter(({ resource }) => there.has(resource))
-  const known = new Set(kept.flatMap(({ key, resource }) => [key, resource]))
-  for (const { resource, data } of held) {
-    const read = eventOf(data)
-    const event = { ...read, key: hidden(row.id, read.key) }
-    if (known.has(resource) || known.has(event.key)) continue
-    if (data.calendar !== row.resource) {
-      if (data.calendar === undefined || !told.has(event.key) || !await isGone(data.calendar)) continue
-      await storage.takeEvent(resource, row.resource)
-    }
-    store.put(row.id, remembered(row.id, event, resource))
-  }
-  store.change(row.id, { settled: true })
-}
-
-function failed(row: Row, problem: LinkProblem, store: CalendarStore, now: number): void {
-  const failing = row.failing ?? now
-  store.tell(row.id, now, { problem })
-  store.change(row.id, {
-    problem,
-    failing,
-    failures: row.failures + 1,
-    // After two weeks the person has to give a new link.
-    due: now - failing >= PATIENCE ? undefined : later(now, row.failures),
-  })
-}
-
-/** When to try again what failed so many times before: after an hour, two hours, four, up to a day. */
-export function later(now: number, failures: number): number {
-  return now + Math.min(HOUR * 2 ** failures, DAY)
-}
-
-/** An hour from now, give or take, so that calendars added together are not read together for ever. */
+/** An hour from now, give or take, so that the calendars of many people are not read together for ever. */
 export function soon(now: number): number {
-  return now + HOUR + randomInt(-5 * MINUTE, 5 * MINUTE)
-}
-
-/** What the app remembers of an event that is in Hypersona. */
-function remembered(calendar: string, event: CalendarEvent, resource: string): KeptEvent {
-  const kept: Kept = keptOf(event)
-  const over = kept.repeats === 'no' ? Date.parse(event.end ?? event.start) : null
-  return { ...kept, name: event.uid === undefined ? kept.name : hidden(calendar, event.uid), over, next: kept.begins, resource }
-}
-
-/** A name of an event as the app remembers it. What a calendar gives can hold words of the event, so that is not kept. */
-function hidden(calendar: string, name: string): string {
-  return createHash('sha256').update(`${calendar} ${name}`).digest('base64url').slice(0, 22)
+  return now + 60 * MINUTE + randomInt(-5 * MINUTE, 5 * MINUTE)
 }

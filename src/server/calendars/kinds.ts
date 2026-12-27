@@ -1,6 +1,7 @@
 /**
  * The two kinds of document the app works with, from Hypersona's `calendar` package. An event has the fields of an event
- * in an .ics file. A synced calendar is a calendar kept elsewhere, with its link and the person's choices.
+ * in an .ics file. A synced calendar is a calendar kept elsewhere, with its link, the person's choices and how it is
+ * going. So everything about a calendar is in the person's Hypersona, and nothing of it has to be kept here.
  */
 import type { ShapeBinding } from '@hypersona-org/sdk'
 
@@ -31,7 +32,29 @@ export interface SyncedCalendarData {
   folder: string
   color?: string
   paused?: boolean
+  /** The time zone of the person who follows it. */
+  timeZone?: string
+  /** The events that come next. */
+  upcoming?: string[]
+  /** The latest updates that changed something, began to fail or worked again, in no particular order. */
+  updates?: CalendarUpdate[]
+  /** What this app noted when it last read the calendar. */
+  syncToken?: string
 }
+
+export interface CalendarUpdate {
+  at: string
+  added?: number
+  changed?: number
+  removed?: number
+  /** How many events the calendar had after it. */
+  total?: number
+  problem?: ProblemName
+}
+
+/** What went wrong with an update, by the names Hypersona has for it. */
+export type ProblemName = 'WrongLink' | 'NoCalendar' | 'Gone' | 'NotShared' | 'Busy' | 'Unreachable' | 'TooSlow' | 'TooLarge' | 'NotSaved' | 'OtherProblem'
+const PROBLEM_NAMES: ProblemName[] = ['WrongLink', 'NoCalendar', 'Gone', 'NotShared', 'Busy', 'Unreachable', 'TooSlow', 'TooLarge', 'NotSaved', 'OtherProblem']
 
 const PACKAGE = { slug: 'calendar', version: '1.2.0' }
 const ICAL = 'http://www.w3.org/2002/12/cal/ical#'
@@ -72,5 +95,23 @@ export const SYNCED_CALENDAR: ShapeBinding<SyncedCalendarData> = {
     folder: { iri: `${OWN}folder`, kind: 'iri', required: true },
     color: { iri: `${OWN}color`, kind: 'string', required: false, minLength: 1 },
     paused: { iri: `${OWN}paused`, kind: 'boolean', required: false },
+    timeZone: { iri: `${OWN}timeZone`, kind: 'string', required: false, minLength: 1 },
+    upcoming: { iri: `${OWN}upcoming`, kind: 'iri', required: false, many: true },
+    updates: {
+      iri: `${OWN}update`,
+      kind: 'node',
+      required: false,
+      many: true,
+      node: { name: 'CalendarUpdate', targetClass: `${OWN}CalendarUpdate` },
+      properties: {
+        at: { iri: `${OWN}at`, kind: 'dateTime', required: true },
+        added: { iri: `${OWN}added`, kind: 'integer', required: false },
+        changed: { iri: `${OWN}changed`, kind: 'integer', required: false },
+        removed: { iri: `${OWN}removed`, kind: 'integer', required: false },
+        total: { iri: `${OWN}total`, kind: 'integer', required: false },
+        problem: { iri: `${OWN}problem`, kind: 'enum', required: false, values: Object.fromEntries(PROBLEM_NAMES.map(name => [name, `${OWN}${name}`])) },
+      },
+    },
+    syncToken: { iri: `${OWN}syncToken`, kind: 'string', required: false, minLength: 1 },
   },
 }

@@ -1,7 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { Hypersona } from '../server/auth/hypersona.ts'
 import { Calendars } from '../server/calendars/calendars.ts'
-import { CalendarStore } from '../server/calendars/store.ts'
 import { log } from '../server/log.ts'
 import type { Person } from '../server/person/person.ts'
 import { PersonStore, type Sql } from '../server/person/store.ts'
@@ -23,7 +22,6 @@ export class PersonObject extends DurableObject<Env> {
     const people = new PersonStore(sql)
     const calendars = new Calendars({
       people,
-      store: new CalendarStore(sql),
       hypersona: new Hypersona(settings, reach, () => new Date()),
       internet,
       address: settings.address,
@@ -35,7 +33,12 @@ export class PersonObject extends DurableObject<Env> {
     return { people, calendars }
   }
 
-  keep(...given: Given<'keep'>) { return this.#open.people.keep(...given) }
+  keep(...given: Given<'keep'>) {
+    const id = this.#open.people.keep(...given)
+    this.#open.calendars.plan()
+    return id
+  }
+
   storage(...given: Given<'storage'>) { return this.#open.people.storage(...given) }
   signOut(...given: Given<'signOut'>) { this.#open.people.signOut(...given) }
 

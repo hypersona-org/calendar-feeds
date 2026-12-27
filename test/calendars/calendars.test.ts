@@ -134,10 +134,10 @@ describe('while the person is away', () => {
     writes()
     await world.pass(1.2 * HOUR)
     expect(writes()).toEqual([])
-    expect(await latest(id)).toMatchObject({ added: 0, changed: 0, removed: 0 })
+    expect((await page.home()).calendars[0]!.updated! > '2027-01-10T12:54').toBe(true)
     world.web.set(LINK, file('match 2027-01-12T20:00', NEXT[2]!, 'party 2027-01-30T20:00'))
     await world.pass(1.2 * HOUR)
-    expect(writes().map(write => write.split(' ')[0]).sort()).toEqual(['DELETE', 'POST', 'PUT'])
+    expect(writes().map(write => write.split(' ')[0]).sort()).toEqual(['DELETE', 'POST', 'PUT', 'PUT'])
     expect(names()).toEqual(['camp', 'match', 'party'])
     expect(await latest(id)).toMatchObject({ added: 1, changed: 1, removed: 1 })
     expect((await page.home()).calendars[0]!.next).toEqual({ title: 'match', start: '2027-01-12T20:00:00+01:00' })
@@ -150,10 +150,68 @@ describe('while the person is away', () => {
       asked.push(known)
       return known === '"v1"' ? new Response(null, { status: 304 }) : new Response(file(...NEXT), { headers: { ETag: '"v1"' } })
     })
-    const id = await page.add(LINK)
+    await page.add(LINK)
+    writes()
     await world.pass(1.2 * HOUR)
     expect(asked).toEqual([null, '"v1"'])
-    expect(await latest(id)).toMatchObject({ added: 0 })
+    expect(writes()).toEqual([])
+    // What this website called its version says nothing to another.
+    const other: (string | null)[] = []
+    world.web.set('https://club.example.org/other.ics', (options) => {
+      other.push(new Headers(options.headers).get('If-None-Match'))
+      return new Response(file(NEXT[0]!), { headers: { ETag: '"v1"' } })
+    })
+    const { storages } = world.hypersona
+    storages.change(storages.calendars(family)[0]!['@id'], { link: 'https://club.example.org/other.ics' })
+    await world.pass(HOUR)
+    expect(other).toEqual([null])
+    expect(names()).toEqual(['match'])
+  })
+
+  it('tells in the synced calendar how it is going, and only when there is something to tell', async () => {
+    const { storages } = world.hypersona
+    const synced = () => storages.calendars(family)[0]!
+    const id = await page.add(LINK)
+    const [match, dinner] = ['match', 'dinner'].map(name => storages.all(family).find(({ summary }) => summary === name)!['@id'])
+    expect(synced()).toMatchObject({ timeZone: 'Europe/Brussels', updates: [{ at: '2027-01-10T12:00:00.000Z', added: 3, changed: 0, removed: 0, total: 3 }] })
+    // The third is the first one after the coming weeks.
+    expect(synced().upcoming).toHaveLength(3)
+    expect(synced().upcoming).toEqual(expect.arrayContaining([match, dinner]))
+    for (let count = 1; count < 13; count++) {
+      world.web.set(LINK, file(...NEXT, `party${count} 2027-01-30T20:00`))
+      await world.pass(1.2 * HOUR)
+    }
+    const { updates } = await page.details(id)
+    expect(updates).toHaveLength(10)
+    expect(updates[0]).toMatchObject({ added: 1, removed: 1 })
+    expect(synced().updates).toHaveLength(10)
+    writes()
+    await world.pass(6 * DAY)
+    expect(writes()).toEqual([])
+    // Once a week it works out again which events come next.
+    await world.pass(2 * DAY)
+    expect(writes()).toEqual([`PUT ${synced()['@id']}`])
+    expect(synced().upcoming).not.toContain(match)
+    expect((await page.details(id)).updates).toEqual(updates)
+  })
+
+  it('works with whatever another app put in the place of its own notes', async () => {
+    const { storages } = world.hypersona
+    const id = await page.add(LINK)
+    storages.change(storages.calendars(family)[0]!['@id'], { timeZone: 'Mars/Base' })
+    world.web.set(LINK, file(...NEXT, 'party 2027-06-30T20:00'))
+    await world.pass(1.2 * HOUR)
+    for (const syncToken of ['', 'words', '{}', '[1,2,3]', '["a","b","c"]']) {
+      storages.change(storages.calendars(family)[0]!['@id'], { syncToken: syncToken || undefined, color: 'gold', upcoming: ['https://elsewhere.example/event', storages.calendars(family)[0]!['@id']], updates: undefined })
+      writes()
+      await world.pass(1.2 * HOUR)
+      expect(writes()).toHaveLength(1)
+      expect((await page.home()).calendars[0]).toMatchObject({ id, colour: 'blue', state: 'following' })
+      expect((await page.home()).calendars[0]!.coming).toHaveLength(2)
+    }
+    expect(names()).toHaveLength(4)
+    expect(world.hypersona.elsewhere).toEqual([])
+    expect(world.lines).toEqual([])
   })
 
   it('keeps what an app or a person added to an event, and does not touch one that was taken out of the calendar', async () => {
@@ -168,15 +226,16 @@ describe('while the person is away', () => {
     expect(names()).toEqual(['Our own dinner', 'camp', 'match'])
   })
 
-  it('writes an event again that was deleted in Hypersona, once the calendar changes it', async () => {
+  it('writes an event again that was changed or deleted in Hypersona, once the calendar changes', async () => {
     await page.add(LINK)
     const { storages } = world.hypersona
     storages.delete(storages.all(family).find(({ summary }) => summary === 'match')!['@id'])
+    storages.change(storages.all(family).find(({ summary }) => summary === 'dinner')!['@id'], { summary: 'Our dinner' })
     await world.pass(1.2 * HOUR)
-    expect(names()).toEqual(['camp', 'dinner'])
-    world.web.set(LINK, file('match 2027-01-12T20:00', ...NEXT.slice(1)))
+    expect(names()).toEqual(['Our dinner', 'camp'])
+    world.web.set(LINK, file(...NEXT, 'party 2027-01-30T20:00'))
     await world.pass(1.2 * HOUR)
-    expect(names()).toEqual(['camp', 'dinner', 'match'])
+    expect(names()).toEqual(['camp', 'dinner', 'match', 'party'])
   })
 
   it('tries a website that fails less and less often, and asks for a new link after a day or two weeks', async () => {
@@ -184,8 +243,8 @@ describe('while the person is away', () => {
     world.web.set(LINK, 404)
     world.opened.length = 0
     await world.pass(5 * HOUR)
-    expect((await page.home()).calendars[0]).toMatchObject({ state: 'following', updated: '2027-01-10T12:00:00.000Z' })
-    expect(await latest(id)).toMatchObject({ problem: 'gone' })
+    expect((await page.home()).calendars[0]).toMatchObject({ state: 'following', updated: expect.stringMatching(/^2027-01-10T1[23]:/u) as string })
+    expect((await page.details(id)).updates).toMatchObject([{ problem: 'gone' }, { added: 3 }])
     await world.pass(2 * DAY)
     expect(world.opened.length).toBeLessThan(9)
     expect((await page.home()).calendars[0]).toMatchObject({ state: 'needs_link' })
@@ -194,6 +253,7 @@ describe('while the person is away', () => {
     world.web.set(LINK, file(...NEXT))
     await world.pass(DAY)
     expect((await page.home()).calendars[0]).toMatchObject({ state: 'following' })
+    expect((await page.details(id)).updates).toMatchObject([{ added: 0, changed: 0, removed: 0 }, { problem: 'gone' }, { added: 3 }])
 
     world.web.set(LINK, 503)
     await world.pass(13 * DAY)
@@ -385,6 +445,22 @@ describe('what the person changes', () => {
     expect(names()).toEqual(['other'])
   })
 
+  it('goes on deleting events when that was broken off', async () => {
+    const { storages } = world.hypersona
+    const id = await page.add(LINK)
+    let left = 1
+    storages.before = ({ method }) => method === 'DELETE' && left-- <= 0 ? new Response(null, { status: 500 }) : undefined
+    expect((await page.ask('DELETE', `/calendars/${id}?events=delete`)).status).toBe(204)
+    expect(names()).toHaveLength(2)
+    // To the person it is gone already.
+    expect((await page.home()).calendars).toEqual([])
+    expect((await page.ask('GET', `/calendars/${id}`)).status).toBe(404)
+    storages.before = undefined
+    await world.pass(HOUR)
+    expect(names()).toEqual([])
+    expect(storages.calendars(family)).toEqual([])
+  })
+
   it.each(['keep', 'delete'] as const)('stops following and can %s the events', async (events) => {
     const id = await page.add(LINK)
     const { storages } = world.hypersona
@@ -481,23 +557,41 @@ describe('what other apps write', () => {
 })
 
 describe('while Hypersona does not answer', () => {
-  it.each([503, 429, 'nothing'] as const)('still shows the calendars (%s)', async (status) => {
+  it.each([503, 429, 'nothing'] as const)('says so, and shows the calendars once it does (%s)', async (status) => {
     const id = await page.add(LINK)
     world.hypersona.storages.before = () => {
       if (status === 'nothing') throw new TypeError('No connection')
       return new Response(null, { status })
     }
-    expect(await page.home()).toMatchObject({ personas: [{ connected: true }], calendars: [{ id, name: 'Club', folder: 'Club', site: 'club.example.org', state: 'following', coming: [] }] })
-    expect((await page.ask('GET', `/calendars/${id}`)).status).toBe(200)
+    expect((await page.ask('GET', '/home')).status).toBe(500)
+    expect((await page.ask('GET', `/calendars/${id}`)).status).toBe(500)
+    expect((await page.ask('POST', '/look', { link: LINK, timeZone: 'Europe/Brussels' })).status).toBe(200)
     world.hypersona.storages.before = undefined
     expect((await page.home()).calendars[0]!.coming).toHaveLength(2)
   })
 
-  it('leaves out only the event that can’t be read', async () => {
+  it('leaves out only the event that can’t be read, and says so', async () => {
     await page.add(LINK)
     const dinner = world.hypersona.storages.all(family).find(({ summary }) => summary === 'dinner')!['@id']
     world.hypersona.storages.before = ({ url }) => url === dinner ? new Response(null, { status: 503 }) : undefined
-    expect((await page.home()).calendars[0]!.coming.map(({ title }) => title)).toEqual(['match'])
+    const [calendar] = (await page.home()).calendars
+    expect(calendar).toMatchObject({ unread: true })
+    expect(calendar!.coming.map(({ title }) => title)).toContain('match')
+    expect(calendar!.coming.map(({ title }) => title)).not.toContain('dinner')
+    world.hypersona.storages.before = undefined
+    expect((await page.home()).calendars[0]).not.toHaveProperty('unread')
+  })
+
+  it('tries again less and less often, and brings everything up to date after that', async () => {
+    await page.add(LINK)
+    world.web.set(LINK, file(...NEXT, 'party 2027-01-30T20:00'))
+    world.hypersona.storages.before = () => new Response(null, { status: 503 })
+    await world.pass(3 * DAY)
+    expect(world.lines.length).toBeGreaterThan(3)
+    expect(world.lines.length).toBeLessThan(9)
+    world.hypersona.storages.before = undefined
+    await world.pass(DAY)
+    expect(names()).toContain('party')
   })
 
   it('says so to someone who has nothing here yet', async () => {
@@ -549,25 +643,14 @@ describe('while Hypersona does not answer', () => {
     expect(await page.details(id)).toMatchObject({ events: 3 })
   })
 
-  it('leaves what the person changed alone when it looks for lost events', async () => {
-    const { storages } = world.hypersona
-    await page.add(LINK)
-    storages.change(storages.all(family).find(({ summary }) => summary === 'match')!['@id'], { summary: 'Our match' })
-    world.web.set(LINK, file(...NEXT, 'party 2027-01-30T20:00'))
-    storages.before = ({ headers }) => headers.has('Idempotency-Key') ? new Response(null, { status: 500 }) : undefined
-    await world.pass(1.2 * HOUR)
-    storages.before = undefined
-    await world.pass(2.2 * HOUR)
-    expect(names()).toEqual(['Our match', 'camp', 'dinner', 'party'])
-  })
-
   it('tries less and less often to write what Hypersona does not take', async () => {
-    await page.add(LINK)
+    const id = await page.add(LINK)
     world.web.set(LINK, file(...NEXT, 'party 2027-01-30T20:00'))
     world.hypersona.storages.before = ({ headers }) => headers.has('Idempotency-Key') ? new Response(null, { status: 507 }) : undefined
     world.opened.length = 0
     await world.pass(3 * DAY)
     expect(world.opened.length).toBeLessThan(9)
+    expect((await page.details(id)).updates).toMatchObject([{ problem: 'not_saved' }, { added: 3 }])
     world.hypersona.storages.before = undefined
     await world.pass(DAY)
     expect(names()).toContain('party')
@@ -585,17 +668,16 @@ describe('the person’s permission', () => {
       world.hypersona.allowed.delete(family)
       return page.home()
     }
-    expect(await taken()).toMatchObject({ personas: [{ connected: false }] })
+    expect(await taken()).toMatchObject({ personas: [{ connected: false }], calendars: [] })
     await world.connected(NOOR)
     const id = await page.add(LINK)
     expect((await page.home()).calendars[0]!.coming).toHaveLength(2)
     const home = await taken()
-    expect(home).toMatchObject({ personas: [{ connected: false }], calendars: [{ state: 'waiting', coming: [] }] })
-    expect(home.calendars[0]).not.toHaveProperty('next')
+    expect(home).toMatchObject({ personas: [{ connected: false, waiting: true }], calendars: [] })
     await world.connected(NOOR)
-    await page.home()
+    expect((await page.home()).calendars).toMatchObject([{ id }])
     world.hypersona.allowed.delete(family)
-    expect(await page.details(id)).toMatchObject({ state: 'waiting', coming: [] })
+    expect((await page.ask('GET', `/calendars/${id}`)).status).toBe(404)
   })
 
   it('does not say that a calendar was removed where it can’t be', async () => {
@@ -603,7 +685,8 @@ describe('the person’s permission', () => {
     world.hypersona.allowed.delete(family)
     // The first time the app finds out while removing, the second time it knows.
     for (let count = 0; count < 2; count++) expect((await page.ask('DELETE', `/calendars/${id}?events=delete`)).status).toBe(404)
-    expect((await page.home()).calendars).toMatchObject([{ id, state: 'waiting' }])
+    expect((await page.home()).calendars).toEqual([])
+    expect(world.hypersona.storages.calendars(family)).toHaveLength(1)
     await world.connected(NOOR)
     await page.home()
     expect((await page.ask('DELETE', `/calendars/${id}?events=delete`)).status).toBe(204)
@@ -611,14 +694,14 @@ describe('the person’s permission', () => {
     expect(names()).toEqual([])
   })
 
-  it('removes a persona after three months in which only a part of the permission was left', async () => {
+  it('removes a persona after a month in which only a part of the permission was left', async () => {
     await page.add(LINK)
     world.hypersona.storages.before = ({ headers }) => headers.has('Idempotency-Key') ? Response.json({ code: 'consent_required' }, { status: 403 }) : undefined
-    world.web.set(LINK, file(...NEXT, 'party 2027-06-10T10:00'))
-    await world.pass(80 * DAY)
+    world.web.set(LINK, file(...NEXT, 'party 2027-04-10T10:00'))
+    await world.pass(28 * DAY)
     const count = () => [...world.inside.values()][0]!.sql.exec('SELECT * FROM persona').length
     expect(count()).toBe(1)
-    await world.pass(15 * DAY)
+    await world.pass(5 * DAY)
     expect(count()).toBe(0)
   })
 
@@ -627,7 +710,7 @@ describe('the person’s permission', () => {
     world.hypersona.allowed.delete(family)
     world.web.set(LINK, file(...NEXT, 'party 2027-01-30T20:00'))
     await world.pass(1.2 * HOUR)
-    expect(await page.home()).toMatchObject({ personas: [{ connected: false }], calendars: [{ state: 'waiting', name: 'Club', coming: [] }] })
+    expect(await page.home()).toMatchObject({ personas: [{ connected: false, waiting: true }], calendars: [] })
     world.opened.length = 0
     await world.pass(5 * DAY)
     expect(world.opened).toEqual([])
@@ -701,17 +784,16 @@ describe('the person’s permission', () => {
     expect(names()).toContain('party')
   })
 
-  it('removes a persona after three months without permission, and nothing in Hypersona', async () => {
+  it('removes a persona after a month without permission, and nothing in Hypersona', async () => {
     world.hypersona.visitor = NOOR_AT_WORK
     await noor.connect(world.hypersona, '/auth/connect')
     const [first, second] = (await page.home()).personas
     await page.add(LINK, { persona: first!.id })
     world.hypersona.allowed.delete(family)
-    await world.pass(89 * DAY)
+    await world.pass(29 * DAY)
     expect((await page.home()).personas).toHaveLength(2)
     await world.pass(3 * DAY)
     expect(await page.home()).toMatchObject({ personas: [{ id: second!.id, connected: true }], calendars: [] })
-    expect([...world.inside.values()][0]!.sql.exec('SELECT * FROM event')).toEqual([])
     expect(names()).toHaveLength(3)
   })
 
@@ -720,23 +802,28 @@ describe('the person’s permission', () => {
     world.hypersona.allowed.delete(family)
     await world.pass(DAY + HOUR)
     expect([...world.inside.values()][0]!.sql.exec('SELECT allowed FROM persona')).toEqual([{ allowed: 0 }])
-    await world.pass(92 * DAY)
+    await world.pass(32 * DAY)
     expect([...world.inside.values()][0]!.sql.exec('SELECT * FROM persona')).toEqual([])
   })
 })
 
 describe('what is kept', () => {
-  it('holds no link, no token and nothing of an event', async () => {
+  it('is only which personas are connected and how the last update of each went', async () => {
     world.web.set(LINK, file(...NEXT.map(event => `${event} DESCRIPTION:private-words`), 'secret-party 2027-01-30T20:00'))
-    await page.add(LINK)
+    const id = await page.add(LINK, { name: 'Running', folder: { name: 'Sports' } })
     await page.home()
+    await world.pass(2.2 * HOUR)
     const { sql } = [...world.inside.values()][0]!
     const tables = sql.exec('SELECT name FROM sqlite_master WHERE type = \'table\'').map(({ name }) => name as string)
+    expect(tables).toEqual(['persona', 'signed_out', 'opened'])
+    const [persona] = sql.exec('SELECT * FROM persona')
+    expect(Object.keys(persona!)).toEqual(['id', 'storage', 'name', 'added', 'allowed', 'lost', 'due', 'updated', 'failures'])
+    expect(persona).toMatchObject({ storage: family, name: 'Family', allowed: 1, lost: null, failures: 0 })
+    // When links were opened, without which, until the first update after an hour.
+    expect(sql.exec('SELECT * FROM opened')).toEqual([])
     const kept = JSON.stringify(tables.map(name => sql.exec(`SELECT * FROM ${name}`)))
-    expect(tables).toContain('event')
-    expect(kept).toContain('club.example.org')
-    for (const secret of ['secret-key', 'agenda.ics', 'secret-party', 'match', 'private-words', 'Bearer']) expect(kept).not.toContain(secret)
-    expect(JSON.stringify([await page.home(), await page.details((await page.home()).calendars[0]!.id)])).not.toContain('secret-key')
+    for (const other of ['club.example.org', 'secret-key', 'Running', 'Sports', 'match', 'private-words', 'Bearer', id.split('.')[1]!]) expect(kept).not.toContain(other)
+    expect(JSON.stringify([await page.home(), await page.details(id)])).not.toContain('secret-key')
   })
 })
 

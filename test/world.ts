@@ -4,7 +4,6 @@ import type { CalendarDetails, Home, NewCalendar } from '../src/shared/api.ts'
 import { createApp } from '../src/server/app.ts'
 import { Hypersona } from '../src/server/auth/hypersona.ts'
 import { Calendars } from '../src/server/calendars/calendars.ts'
-import { CalendarStore } from '../src/server/calendars/store.ts'
 import type { Person } from '../src/server/person/person.ts'
 import { PersonStore, type Sql } from '../src/server/person/store.ts'
 import type { Settings } from '../src/server/settings.ts'
@@ -68,6 +67,8 @@ export class World {
       this.hypersona.visitor = persona
       await someone.connect(this.hypersona, someone.cookies.size === 0 ? '/auth/sign-in' : '/auth/connect')
     }
+    // Cloudflare calls the app at once when there is something to do.
+    await this.pass(0)
     return someone
   }
 
@@ -91,7 +92,6 @@ export class World {
     const inside: Inside = { sql, wakes: undefined } as Inside
     const calendars = inside.calendars = new Calendars({
       people,
-      store: new CalendarStore(sql),
       hypersona: new Hypersona(settings, this.hypersona.fetch, () => this.now),
       internet: {
         resolve: () => Promise.resolve(this.ips),
@@ -112,7 +112,11 @@ export class World {
     })
     const later = <T>(work: () => T) => new Promise<T>(resolve => resolve(work()))
     inside.person = {
-      keep: (...given) => later(() => people.keep(...given)),
+      keep: (...given) => later(() => {
+        const id = people.keep(...given)
+        calendars.plan()
+        return id
+      }),
       storage: (...given) => later(() => people.storage(...given)),
       signOut: (...given) => later(() => people.signOut(...given)),
       forget: since => later(() => {

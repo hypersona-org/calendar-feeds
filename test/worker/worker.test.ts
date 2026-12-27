@@ -45,7 +45,7 @@ async function outside(request: Asked): Promise<Answer> {
   if (request.url === LINK) return new Answer(calendar)
   if (elsewhere !== undefined) return new Answer(null, { status: 307, headers: { Location: elsewhere } })
   const answer = await hypersona.fetch(request.url, { method: request.method, headers: [...request.headers], ...(request.body ? { body: await request.text() } : {}) })
-  return new Answer(await answer.arrayBuffer(), { status: answer.status, headers: [...answer.headers] })
+  return new Answer(answer.status === 204 ? null : await answer.arrayBuffer(), { status: answer.status, headers: [...answer.headers] })
 }
 
 beforeAll(async () => {

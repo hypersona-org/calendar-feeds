@@ -130,12 +130,12 @@ async function replace(text: string): Promise<void> {
             <div class="w-[52px] text-sm font-semibold text-muted">{{ dateTile(event).weekday }}<div class="number text-[28px] text-ink">{{ dateTile(event).day }}</div></div>
             <div class="grid min-w-0 flex-1 content-center"><div class="event" :class="calendar.colour"><time v-if="!event.allDay">{{ timeWords(event) }}</time>{{ event.title }}</div></div>
           </div>
-          <p v-if="next.length === 0" class="pb-3 text-muted">Nothing planned.</p>
+          <p v-if="next.length === 0" class="pb-3 text-muted">{{ calendar.unread ? 'We can’t show the events right now.' : 'Nothing planned.' }}</p>
         </section>
 
         <div class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:gap-[22px]">
           <section class="card divide-y divide-line [&>div]:flex [&>div]:items-center [&>div]:gap-3.5 [&>div]:px-[18px] [&>div]:py-[15px] sm:[&>div]:px-[22px] sm:[&>div]:py-[17px]">
-            <div v-if="calendar.state !== 'waiting'">
+            <div>
               <div class="min-w-0 flex-1"><b class="font-bold">Keep up to date</b><div class="text-sm text-muted">Every hour, also while you’re away</div></div>
               <SwitchButton v-model="following" label="Keep up to date" />
             </div>

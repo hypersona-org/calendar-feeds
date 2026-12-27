@@ -42,14 +42,19 @@ export class PersonaStorage {
     this.#wait = wait
   }
 
-  /** Asks the smallest thing there is, to hear whether the app may still work here. */
-  async knock(): Promise<void> {
-    await this.#client.lws.head(await this.#root())
-  }
-
   /** Whether an address is in this storage. */
   holds(address: string): boolean {
     return URL.canParse(address) && new URL(address).href.startsWith(this.#within)
+  }
+
+  /** The last part of a document's address, which is all that differs between the documents of a persona. */
+  nameOf(resource: string): string {
+    return resource.slice(resource.lastIndexOf('/') + 1)
+  }
+
+  /** The address of a document that the page names, or undefined when that can't be one. */
+  named(name: string): string | undefined {
+    return /^[\w-]{1,100}$/u.test(name) ? `${this.#within}r/${name}` : undefined
   }
 
   /** The folders of the persona that have a name, without the one that holds the synced calendars themselves. */
@@ -79,10 +84,10 @@ export class PersonaStorage {
     return home.create(calendar)
   }
 
-  /** Changes some fields of a synced calendar, and leaves everything else in it. */
-  async changeCalendar(resource: string, change: Partial<SyncedCalendarData>): Promise<SyncedCalendar | undefined> {
+  /** Changes some fields of a synced calendar, and leaves everything else in it. A field given as undefined is emptied. */
+  async changeCalendar(resource: string, change: Partial<SyncedCalendarData> | ((latest: SyncedCalendarData) => Partial<SyncedCalendarData>)): Promise<SyncedCalendar | undefined> {
     const calendars = await this.#calendars()
-    return this.#latest(calendars, resource, entity => calendars.update(entity, { ...entity.data, ...change }))
+    return this.#latest(calendars, resource, entity => calendars.update(entity, { ...entity.data, ...typeof change === 'function' ? change(entity.data) : change }))
   }
 
   async removeCalendar(resource: string): Promise<void> {

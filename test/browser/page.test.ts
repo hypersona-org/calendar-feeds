@@ -146,7 +146,7 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
 
   it('says which calendars need something', async () => {
     const shown = await open({ 'GET /home': PROBLEMS, 'GET /calendars/c2': BROKEN })
-    await shown.page.getByText('School calendar and Shared family wait until you connect it again.').waitFor()
+    await shown.page.getByText('Family is no longer connected').waitFor()
     await shown.page.getByRole('link', { name: 'Connect Family' }).waitFor()
     await isSound(shown)
     await button(shown.page, 'Add new link').click()
@@ -186,6 +186,22 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
       ['PATCH', '/calendars/c1', { following: false }],
       ['PATCH', '/calendars/c3', { following: true }],
     ])
+    await isSound(shown)
+  })
+
+  it('says so when Hypersona can’t save or show events', async () => {
+    const unread = { coming: [], next: undefined, unread: true } as const
+    const answers: Answers = {
+      'GET /home': { ...HOME, calendars: [{ ...HOME.calendars[0]!, ...unread }] },
+      'GET /calendars/c1': { ...DETAILS, ...unread, updates: [{ at: DETAILS.updates[0]!.at, problem: 'not_saved' }] },
+    }
+    const shown = await open(answers, '/')
+    const words = shown.page.getByText('We can’t show the events right now').filter({ visible: true })
+    await words.waitFor()
+    await shown.page.getByRole('link', { name: DETAILS.name }).click()
+    await shown.page.getByText('Not saved yet').waitFor()
+    await words.waitFor()
+    expect(await shown.page.getByText('Nothing planned').count()).toBe(0)
     await isSound(shown)
   })
 

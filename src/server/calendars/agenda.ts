@@ -30,9 +30,28 @@ export function firstOf(events: Told[], from: number, count: number, timeZone: s
 }
 
 /** When a series happens first from a moment on, or null when that is not within some years. */
-export function nextOf(event: Told, from: number, timeZone: string): number | null {
+function nextOf(event: Told, from: number, timeZone: string): number | null {
   const [first] = firstOf([event], from, 1, timeZone)
   return first === undefined ? null : Date.parse(first.start)
+}
+
+/** The page shows this many days. */
+export const SHOWN = 28 * DAY
+/** A synced calendar holds the events that come in this time, so that they are still there when they are looked up again. */
+const AHEAD = SHOWN + 8 * DAY
+/** Events of one calendar that are read for the page. */
+export const MOST_SHOWN = 100
+
+/** The events that go on or happen in the coming weeks, and the first one after that. */
+export function upcomingOf<T extends { event: CalendarEvent }>(held: T[], now: number, timeZone: string): T[] {
+  const today = dayStart(now, timeZone)
+  const coming = held.flatMap((one) => {
+    const { start, end, recurrence } = one.event
+    const next = recurrence !== undefined ? nextOf(one.event, today, timeZone) : Date.parse(end ?? start) >= today ? Date.parse(start) : null
+    return next === null ? [] : [{ one, next }]
+  }).sort((a, b) => a.next - b.next)
+  const later = coming.findIndex(({ next }) => next >= today + AHEAD)
+  return coming.slice(0, Math.min(later === -1 ? coming.length : later + 1, MOST_SHOWN)).map(({ one }) => one)
 }
 
 /** Midnight at the start of the day it is in a time zone. */

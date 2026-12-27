@@ -1,7 +1,9 @@
 /**
  * The calendars of one person: what the page asks for and changes, and the updates while they are away. It runs in the
- * person's own database object, so two things never happen to one calendar at once.
+ * person's own database object, so two things never happen to one calendar at once. The calendars, with how each of them
+ * is going, are read from the person's Hypersona every time.
  */
+import { randomInt } from 'node:crypto'
 import { COLOURS, HOLIDAYS_LINK, type Calendar, type CalendarDetails, type Colour, type Folder, type Found, type Home, type Look, type LookAt, type LinkProblem, type NewCalendar } from '../../shared/api.ts'
 import { refused, type Hypersona } from '../auth/hypersona.ts'
 import type { CalendarEvent } from '../calendar/read.ts'
@@ -9,16 +11,16 @@ import { addressOf } from '../link/address.ts'
 import type { Internet } from '../link/open.ts'
 import { OWN_DOMAINS, sourceOf } from '../link/source.ts'
 import type { Log } from '../log.ts'
-import type { PersonStore } from '../person/store.ts'
-import { DAY, dayStart, firstOf, happenings, nextOf } from './agenda.ts'
+import type { PersonaRow, PersonStore } from '../person/store.ts'
+import { DAY, dayStart, firstOf, happenings, MOST_SHOWN, SHOWN } from './agenda.ts'
+import { failureOf, historyOf, isGivenUp, isTime, later, needsLink, REMOVING, totalOf, withFailure, withoutFailure, zoneOf } from './going.ts'
+import type { SyncedCalendarData } from './kinds.ts'
 import { parallel } from './parallel.ts'
 import { eventOf, FolderGone, PersonaStorage, type SyncedCalendar, type Wait } from './storage.ts'
-import type { CalendarStore, KeptEvent, Row } from './store.ts'
-import { later, needsLink, readLink, soon, update } from './update.ts'
+import { readLink, soon, update } from './update.ts'
 
 export interface Surroundings {
   people: PersonStore
-  store: CalendarStore
   hypersona: Hypersona
   internet: Internet
   /** The app's own address. */
@@ -33,31 +35,37 @@ export interface Surroundings {
 export const MOST_CALENDARS = 20
 /** Links a person can have opened in an hour by pressing something. The updates do not count. */
 const MOST_OPENED = 60
-/** The page shows this many days. */
-const SHOWN = 28 * DAY
-/** Events of one calendar that are read for the page. */
-const MOST_SHOWN = 100
 /** One round of updates stops before the platform would stop it. */
 const LONGEST_ROUND = 10 * 60_000
 /** Someone who presses a button waits this long for the update. It goes on after that. */
 const LONGEST_WAIT = 15_000
 const MINUTE = 60_000
 /** A persona that the app may no longer work on is kept this long, in case the person connects it again. */
-const KEPT = 90 * DAY
+const KEPT = 30 * DAY
 
 export type Added = { id: string } | { refused: 'too_many' | 'not_a_link' } | 'not_found'
+
+/** Where a calendar is. */
+interface Place {
+  /** What the page calls it: the persona's id here, a dot, and the last part of its address in Hypersona. */
+  id: string
+  persona: PersonaRow
+  storage: PersonaStorage
+  resource: string
+}
 
 export class Calendars {
   readonly #with: Surroundings
   readonly #running = new Map<string, Promise<void>>()
   /** Calendars whose update has to make way for what the person wants now. */
   readonly #stopped = new Set<string>()
-  /** Calendars that are being added. */
-  #adding = 0
-  #finding: Promise<void> | undefined
+  /** The adding of calendars, one after the other: each counts the ones before it. */
+  #adding: Promise<unknown> = Promise.resolve()
   readonly #storages = new Map<string, PersonaStorage>()
-  /** Events that were read from Hypersona, by their address. They are only in memory. */
-  readonly #read = new Map<string, { print: string, event: CalendarEvent }>()
+  /** When a calendar was last brought up to date, or could not be. It is only in memory. */
+  readonly #tried = new Map<string, { at: number, worked: boolean }>()
+  /** Events that were read from Hypersona for the page, by their address, with the version of their calendar then. They are only in memory. */
+  readonly #read = new Map<string, { version: string, event: CalendarEvent }>()
 
   constructor(surroundings: Surroundings) {
     this.#with = surroundings
@@ -65,29 +73,33 @@ export class Calendars {
 
   /** What the page shows first. */
   async home(since: number): Promise<Home | undefined> {
-    const { people, store } = this.#with
+    const { people } = this.#with
     if (people.ended(since)) return undefined
-    await this.#find()
-    await parallel(people.allowed(), one => this.#knock(one))
-    const calendars = await Promise.all(store.all().filter(({ removing }) => !removing).map(row => this.#shown(row)))
+    const calendars = await Promise.all(people.allowed().map(async (persona) => {
+      const storage = this.#storage(persona.storage)
+      const shown = await this.#reach(persona.id, async () => {
+        const [all, folders] = await Promise.all([this.#all(storage), storage.folders()])
+        return Promise.all(all.map(calendar => this.#shown(this.#place(persona, calendar.resource), calendar, folders)))
+      })
+      return shown === 'not_found' ? [] : shown
+    }))
+    this.plan()
     // Read last: Hypersona may just have said that a persona is no longer connected.
-    return { personas: people.personas(since)!, calendars: calendars.map(calendar => store.get(calendar.id)?.allowed ? calendar : waiting(calendar)) }
+    return { personas: people.personas(since) ?? [], calendars: calendars.flat() }
   }
 
   async details(since: number, id: string): Promise<CalendarDetails | 'not_found' | undefined> {
-    const { store } = this.#with
-    const row = this.#row(since, id)
-    if (typeof row !== 'object') return row
-    if (row.allowed) await this.#knock({ id: row.persona, storage: row.storage })
-    const shown = await this.#shown(store.get(id) ?? row)
-    return { ...shown, events: store.count(id), updates: store.history(id) }
+    return this.#at(since, id, async (place, calendar) => {
+      const shown = await this.#shown(place, calendar, await place.storage.folders())
+      return { ...shown, events: totalOf(calendar.data), updates: historyOf(calendar.data) }
+    })
   }
 
   /** What a link holds, before anything is kept. */
   async look(since: number, { link, timeZone }: LookAt): Promise<Look | undefined> {
-    const { people, store, now } = this.#with
+    const { people, now } = this.#with
     if (people.ended(since)) return undefined
-    if (!store.mayOpen(now(), MOST_OPENED)) return { problem: 'busy' }
+    if (!people.mayOpen(now(), MOST_OPENED)) return { problem: 'busy' }
     return this.#look(link, timeZone)
   }
 
@@ -99,343 +111,274 @@ export class Calendars {
   }
 
   /** Follows a calendar from now on, and waits a moment for its first events. */
-  async add(since: number, { link, name, persona, folder, colour, timeZone }: NewCalendar): Promise<Added | undefined> {
-    const { people, store, now } = this.#with
+  async add(since: number, wanted: NewCalendar): Promise<Added | undefined> {
+    const { people } = this.#with
     if (people.ended(since)) return undefined
-    const at = people.storage(since, persona)
-    if (at === undefined) return 'not_found'
-    if (this.#full() || !store.mayOpen(now(), MOST_OPENED)) return { refused: 'too_many' }
-    const clean = cleaned(link)
-    if (typeof clean !== 'string') return { refused: 'not_a_link' }
-
-    this.#adding++
-    const id = await this.#reach(persona, () => this.#added(this.#storage(at), { link: clean, name, persona, folder, colour, timeZone })).finally(() => { this.#adding-- })
-    if (id === 'not_found') return id
-    await this.#soon(id)
-    return { id }
+    const persona = people.get(wanted.persona)
+    if (!persona) return 'not_found'
+    const link = cleaned(wanted.link)
+    if (typeof link !== 'string') return { refused: 'not_a_link' }
+    const adding = this.#adding.then(() => this.#added(persona, { ...wanted, link }))
+    this.#adding = adding.catch(() => undefined)
+    const added = await adding
+    if (added === 'not_found' || 'refused' in added) return added
+    await this.#soon(added)
+    return { id: added.id }
   }
 
-  async #added(storage: PersonaStorage, { link, name, persona, folder, colour, timeZone }: NewCalendar): Promise<string> {
-    const { store, now, address } = this.#with
-    const existing = 'id' in folder ? (await storage.folders()).find(({ id }) => id === folder.id) : undefined
-    if ('id' in folder && !existing) return 'not_found'
-    const into = 'name' in folder ? { id: await storage.addFolder(folder.name), name: folder.name } : existing!
-    const { resource } = await storage.addCalendar({ name, link, folder: into.id, color: colour })
-    return store.add({
-      persona, resource, name, colour, folder: into.id, folderName: into.name, ...sourceOf(link, address), paused: false, timeZone,
-      // A new folder holds nothing to take over.
-      settled: existing === undefined, due: now(),
+  async #added(persona: PersonaRow, { link, name, folder, colour, timeZone }: NewCalendar): Promise<Place | { refused: 'too_many' } | 'not_found'> {
+    const { people, now } = this.#with
+    const counts = await Promise.all(people.allowed().map(({ id, storage }) => this.#reach(id, async () => (await this.#all(this.#storage(storage))).length)))
+    const count = counts.reduce<number>((sum, one) => sum + (one === 'not_found' ? 0 : one), 0)
+    if (count >= MOST_CALENDARS || !people.mayOpen(now(), MOST_OPENED)) return { refused: 'too_many' }
+    return this.#reach(persona.id, async () => {
+      const storage = this.#storage(persona.storage)
+      if ('id' in folder && !(await storage.folders()).some(({ id }) => id === folder.id)) return 'not_found'
+      const into = 'id' in folder ? folder.id : await storage.addFolder(folder.name)
+      const { resource } = await storage.addCalendar({ name, link, folder: into, color: colour, timeZone })
+      return this.#place(persona, resource)
     })
   }
 
   /** Updates a calendar now, unless that was done a minute ago. */
   async updateNow(since: number, id: string): Promise<'done' | 'not_found' | undefined> {
-    const { store, now } = this.#with
-    const row = this.#row(since, id)
-    if (typeof row !== 'object') return row
-    const latest = store.history(id)[0]
-    if (row.paused || (latest && now() - Date.parse(latest.at) < MINUTE) || !store.mayOpen(now(), MOST_OPENED)) return 'done'
-    await this.#soon(id)
-    return 'done'
+    const { people, now } = this.#with
+    return this.#at(since, id, async (place, { data }) => {
+      const justNow = now() - (this.#tried.get(id)?.at ?? 0) < MINUTE
+      if (!data.paused && !justNow && people.mayOpen(now(), MOST_OPENED)) await this.#soon(place)
+      return 'done'
+    })
   }
 
   /** Switches the updates of a calendar off, or on again. */
   async follow(since: number, id: string, following: boolean): Promise<'done' | 'not_found' | undefined> {
-    const { store, now } = this.#with
-    const row = this.#row(since, id)
-    if (typeof row !== 'object') return row
-    const change: Partial<SyncedCalendar['data']> = { paused: !following }
-    const done = await this.#reach(row.persona, async () => {
-      const storage = this.#storage(row.storage)
+    const { people, now } = this.#with
+    return this.#at(since, id, async (place, { data }) => {
+      const { storage, resource } = place
+      const change: Partial<SyncedCalendarData> = { paused: !following }
       // Whoever deleted the folder gets a new one once they want its events again.
-      if (following && !(await storage.folders()).some(folder => folder.id === row.folder)) {
-        change.folder = await storage.addFolder(row.folderName)
-        store.empty(id)
-        store.change(id, { folder: change.folder, version: undefined, settled: true })
+      if (following && !(await storage.folders()).some(folder => folder.id === data.folder)) {
+        change.folder = await storage.addFolder(data.name)
+        change.syncToken = undefined
       }
-      return await storage.changeCalendar(row.resource, change) ? 'done' : this.#dropped(id)
+      if (!await storage.changeCalendar(resource, change)) return 'not_found'
+      // Whoever did this very often gets the events with the next update.
+      if (following && people.mayOpen(now(), MOST_OPENED)) await this.#soon(place)
+      else this.plan()
+      return 'done'
     })
-    if (done === 'not_found') return done
-    store.change(id, { paused: !following })
-    // Whoever did this very often gets the events with the next update.
-    if (following && store.mayOpen(now(), MOST_OPENED)) await this.#soon(id)
-    else if (following) {
-      store.change(id, { due: soon(now()) })
-      this.#sleep()
-    }
-    return done
   }
 
   /** Follows the calendar behind another link from now on, when there is one. */
   async replaceLink(since: number, id: string, link: string): Promise<{ problem?: LinkProblem } | 'not_found' | undefined> {
-    const { store, now, address } = this.#with
-    const row = this.#row(since, id)
-    if (typeof row !== 'object') return row
-    if (!store.mayOpen(now(), MOST_OPENED)) return { problem: 'busy' }
-    const look = await this.#look(link, row.timeZone)
-    if ('problem' in look) return look
-    const clean = cleaned(link) as string
-    const done = await this.#reach(row.persona, async () => await this.#storage(row.storage).changeCalendar(row.resource, { link: clean }) ? 'done' : this.#dropped(id))
-    if (done === 'not_found') return done
-    await this.#instead(id, () => {
-      // The person says that this is the calendar now, so it is believed at once, also when most events are others.
-      store.change(id, { ...sourceOf(clean, address), version: undefined, problem: undefined, failing: undefined, failures: 0, doubtful: 0 })
-      return row.paused ? undefined : this.#soon(id)
+    const { people, now } = this.#with
+    return this.#at(since, id, async (place, { data }) => {
+      if (!people.mayOpen(now(), MOST_OPENED)) return { problem: 'busy' }
+      const look = await this.#look(link, zoneOf(data))
+      if ('problem' in look) return look
+      this.#halt(id)
+      // The events of the new link are believed at once, because the notes about the old one say that it is another.
+      const changed = await place.storage.changeCalendar(place.resource, latest => ({ link: cleaned(link) as string, updates: withoutFailure(latest) }))
+      if (!changed) return 'not_found'
+      if (!changed.data.paused) await this.#instead(place)
+      return {}
     })
-    return {}
   }
 
-  /**
-   * Stops following a calendar. Its events stay, or are deleted too. Where the app may not come in it can't delete the
-   * link either, so then the calendar stays here as well.
-   */
+  /** Stops following a calendar. Its events stay, or are deleted too. */
   async remove(since: number, id: string, events: 'keep' | 'delete'): Promise<'done' | 'not_found' | undefined> {
-    const { store } = this.#with
-    const row = this.#row(since, id)
-    if (typeof row !== 'object') return row
-    if (!row.allowed) return 'not_found'
-    store.change(id, { removing: events })
-    await this.#instead(id, () => this.#soon(id))
-    if (store.get(id)?.allowed !== false) return 'done'
-    store.change(id, { removing: undefined })
-    return 'not_found'
+    const { people, now } = this.#with
+    return this.#at(since, id, async (place) => {
+      const { persona, storage, resource } = place
+      this.#halt(id)
+      if (events === 'keep') await storage.removeCalendar(resource)
+      else {
+        // Its events go first. Should that be broken off, the next update sees what was wanted.
+        await storage.changeCalendar(resource, { syncToken: REMOVING, paused: true })
+        people.sooner(persona.id, now() + 10 * MINUTE)
+        await this.#instead(place)
+      }
+      return 'done'
+    })
   }
 
-  /** Updates every calendar whose time has come. The platform calls this at the moment that `wake` was given. */
+  /** Brings the calendars of every persona whose time has come up to date. The platform calls this at the moment that `wake` was given. */
   async work(): Promise<void> {
-    const { store, now, wake } = this.#with
-    const began = now()
-    // Should this be broken off, the work goes on from here.
-    wake(began + 15 * MINUTE)
-    await this.#ask()
-    for (const id of store.due(began)) {
-      if (now() - began > LONGEST_ROUND) break
-      await this.#update(id)
+    const { people, now } = this.#with
+    const until = now() + LONGEST_ROUND
+    people.forgetOpened(now())
+    for (const persona of people.due(now())) {
+      if (now() > until) break
+      // Should this be broken off, the work goes on from here.
+      people.postpone(persona.id, now() + 15 * MINUTE)
+      this.plan()
+      if (persona.allowed || await this.#mayAgain(persona)) await this.#round(persona, until)
     }
-    this.#sleep()
+    this.plan()
+  }
+
+  /** Has `work` called when there is something to do. */
+  plan(): void {
+    const soonest = this.#with.people.soonest()
+    if (soonest !== undefined) this.#with.wake(soonest)
   }
 
   /**
-   * Asks Hypersona once a day about personas that the app may not work on. It may have said no by a mistake that is over,
-   * and after some months without a yes the persona is removed here. What is in Hypersona stays there.
+   * Asks Hypersona, once a day, about a persona that the app may not work on. It may have said no by a mistake that is
+   * over, and after a month without a yes the persona is removed here. What is in Hypersona stays there.
    */
-  async #ask(): Promise<void> {
-    const { people, store, hypersona, now, log } = this.#with
-    for (const { id, storage, lost } of store.unsure(now() - DAY)) {
-      if (lost !== null && lost <= now() - KEPT) {
-        people.remove(id)
-        continue
-      }
-      try {
-        await hypersona.service(storage).fresh()
-        people.found(id, now())
-        if (lost === null || !store.wake(id, now())) people.works(id)
-      }
-      catch (error) {
-        if (refused(error)) people.lost(id, now())
-        else {
-          people.asked(id, now())
-          log('update.failed', error)
-        }
-      }
+  async #mayAgain({ id, storage, lost }: PersonaRow): Promise<boolean> {
+    const { people, hypersona, now, log } = this.#with
+    if (lost !== undefined && lost <= now() - KEPT) {
+      people.remove(id)
+      return false
+    }
+    try {
+      await hypersona.service(storage).fresh()
+      people.found(id)
+      return true
+    }
+    catch (error) {
+      people.lost(id, now())
+      if (!refused(error)) log('update.failed', error)
+      return false
     }
   }
 
-  /** Finds the synced calendars of personas that were connected just now: the person may have used the app before. */
-  #find(): Promise<void> {
-    this.#finding ??= this.#found().finally(() => { this.#finding = undefined })
-    return this.#finding
-  }
-
-  async #found(): Promise<void> {
-    const { people, store, now, address, log } = this.#with
-    for (const { id: persona, storage: at } of people.fresh()) {
-      try {
-        const storage = this.#storage(at)
-        const known = new Set(store.all().map(({ resource }) => resource))
-        const found = (await storage.calendars()).filter(({ resource }) => !known.has(resource))
-        const folders = found.length > 0 ? await storage.folders() : []
-        for (const calendar of found) {
-          const { resource, data } = calendar
-          const clean = cleaned(data.link)
-          if (this.#full() || typeof clean !== 'string' || store.all().some(row => row.resource === resource)) continue
-          store.add({
-            persona, resource, ...seen(calendar), folderName: folders.find(({ id }) => id === data.folder)?.name ?? data.name,
-            ...sourceOf(clean, address), timeZone: await this.#zoneOf(storage, data.folder, resource), settled: false, due: now(),
-          })
-        }
-        store.wake(persona, now())
-        people.looked(persona)
+  /** Updates the calendars of a persona whose time has come. */
+  async #round(persona: PersonaRow, until: number): Promise<void> {
+    const { people, now, log } = this.#with
+    const began = now()
+    try {
+      const calendars = await this.#storage(persona.storage).calendars()
+      const active = calendars.slice(0, MOST_CALENDARS).filter(({ data }) => data.syncToken === REMOVING || (!data.paused && !isGivenUp(data, began)))
+      // A round that is broken off again and again still reaches every calendar.
+      const first = active.length > 0 ? randomInt(active.length) : 0
+      for (const { resource, data } of [...active.slice(first), ...active.slice(0, first)]) {
+        if (now() > until) return people.postpone(persona.id, now() + MINUTE)
+        if (data.syncToken === REMOVING || isTime(data, persona.updated, began)) await this.#update(this.#place(persona, resource))
       }
-      catch (error) {
-        if (refused(error)) people.lost(persona, now())
-        // Without anything to show the page says that Hypersona can't be reached. Otherwise it is tried at the next visit.
-        else if (store.all().length === 0) throw error
-        else log('request.failed', error)
-      }
+      people.worked(persona.id, began, active.length > 0 ? soon(now()) : now() + DAY)
     }
-    this.#sleep()
-  }
-
-  /** The time zone a calendar was followed in before, as its whole days say. */
-  async #zoneOf(storage: PersonaStorage, folder: string, calendar: string): Promise<string> {
-    const events = (await storage.events(folder).catch(emptyWhenGone)).filter(({ data }) => data.calendar === calendar && data.timeZone !== undefined)
-    return (events.find(({ data }) => data.allDay) ?? events[0])?.data.timeZone ?? 'UTC'
+    catch (error) {
+      if (refused(error)) return people.lost(persona.id, now())
+      log('update.failed', error)
+      people.failed(persona.id, later(now(), persona.failures))
+    }
   }
 
   /** Updates a calendar right away, and waits for it as long as someone would. */
-  async #soon(id: string): Promise<void> {
-    const { store, now, wait } = this.#with
-    store.change(id, { due: now() })
-    this.#sleep()
-    await Promise.race([this.#update(id), wait(LONGEST_WAIT)])
+  async #soon(place: Place): Promise<void> {
+    const { people, now, wait } = this.#with
+    people.sooner(place.persona.id, soon(now()))
+    this.plan()
+    await Promise.race([this.#update(place), wait(LONGEST_WAIT)])
   }
 
-  /** Does something once the update that is under way made way for it, and waits for both as long as someone would. */
-  async #instead(id: string, work: () => Promise<void> | undefined): Promise<void> {
-    const running = this.#running.get(id)
-    if (running) this.#stopped.add(id)
+  /** Has the update that is under way write nothing more. */
+  #halt(id: string): void {
+    if (this.#running.has(id)) this.#stopped.add(id)
+  }
+
+  /** Updates a calendar once the update that is under way made way for it, and waits for both as long as someone would. */
+  async #instead(place: Place): Promise<void> {
     const done = (async () => {
-      await running
-      this.#stopped.delete(id)
-      await work()
+      await this.#running.get(place.id)
+      await this.#soon(place)
     })()
     await Promise.race([done, this.#with.wait(LONGEST_WAIT)])
   }
 
-  #update(id: string): Promise<void> {
+  #update(place: Place): Promise<void> {
+    const { id } = place
     const running = this.#running.get(id)
     if (running) return running
-    const work = this.#updated(id).finally(() => {
+    const work = this.#updated(place).finally(() => {
       this.#running.delete(id)
-      this.#sleep()
+      this.#stopped.delete(id)
     })
     this.#running.set(id, work)
     return work
   }
 
-  async #updated(id: string): Promise<void> {
-    const { people, store, now, log, internet, address } = this.#with
-    const row = store.get(id)
-    if (!row?.allowed) return
-    const storage = this.#storage(row.storage)
+  async #updated({ id, persona, storage, resource }: Place): Promise<void> {
+    const { people, now, log, internet } = this.#with
+    let calendar: SyncedCalendar | undefined
     try {
-      if (row.removing) {
-        await this.#clear(row, storage)
-        return people.works(row.persona)
-      }
-      const synced = await storage.calendar(row.resource)
-      // The person deleted it in Hypersona. Its events are theirs.
-      if (!synced) return store.drop(id)
-      const clean = cleaned(synced.data.link)
-      store.change(id, { ...seen(synced), ...(typeof clean === 'string' ? sourceOf(clean, address) : {}) })
-      if (synced.data.paused) store.change(id, { due: now() + DAY })
-      else await update(store.get(id)!, synced, storage, { store, internet, now, stopped: () => this.#isStopped(id) })
-      people.works(row.persona)
+      calendar = await storage.calendar(resource)
+      // The person may have deleted it in Hypersona. Its events are theirs.
+      if (!calendar) return
+      if (calendar.data.syncToken === REMOVING) return await this.#clear(calendar, storage)
+      if (calendar.data.paused) return
+      await update(calendar, storage, { internet, now, stopped: () => this.#stopped.has(id) })
+      this.#tried.set(id, { at: now(), worked: true })
     }
     catch (error) {
-      if (refused(error)) people.lost(row.persona, now())
-      else {
-        if (!(error instanceof FolderGone)) log('update.failed', error)
-        else await storage.changeCalendar(row.resource, { paused: true }).catch((problem: unknown) => log('update.failed', problem))
-        // Whoever deletes the folder wants no new events in it, so then the next update finds the calendar paused.
-        store.change(id, error instanceof FolderGone ? { paused: true, due: soon(now()) } : { failures: row.failures + 1, due: later(now(), row.failures) })
-      }
+      this.#tried.set(id, { at: now(), worked: false })
+      if (refused(error)) return people.lost(persona.id, now())
+      if (!(error instanceof FolderGone)) log('update.failed', error)
+      if (!calendar || calendar.data.syncToken === REMOVING) return
+      // Whoever deletes the folder wants no new events in it.
+      const change = error instanceof FolderGone ? { paused: true } : (latest: SyncedCalendarData) => ({ updates: withFailure(latest, now(), 'not_saved') })
+      if (typeof change === 'function' && failureOf(calendar.data)?.problem === 'not_saved') return
+      await storage.changeCalendar(resource, change).catch((problem: unknown) => log('update.failed', problem))
     }
   }
 
-  #isStopped(id: string): boolean {
-    const row = this.#with.store.get(id)
-    return row === undefined || row.removing !== undefined || this.#stopped.has(id)
-  }
-
-  /** Removes a calendar: first its link, then its events when they have to go. It may be broken off and goes on later. */
-  async #clear({ id, resource, folder, removing, settled }: Row, storage: PersonaStorage): Promise<void> {
-    const { store } = this.#with
+  /** Removes a calendar with its events. It may be broken off and goes on later. */
+  async #clear({ resource, data }: SyncedCalendar, storage: PersonaStorage): Promise<void> {
+    const events = await storage.events(data.folder).catch(emptyWhenGone)
+    await parallel(events.filter(({ data }) => data.calendar === resource), event => storage.removeEvent(event.resource, resource))
     await storage.removeCalendar(resource)
-    if (removing === 'delete') {
-      await parallel(store.events(id), async (event) => {
-        await storage.removeEvent(event.resource, resource)
-        store.forget(id, event.key)
-      })
-      const others = settled ? [] : await storage.events(folder).catch(emptyWhenGone)
-      await parallel(others.filter(({ data }) => data.calendar === resource), event => storage.removeEvent(event.resource, resource))
-    }
-    store.drop(id)
-  }
-
-  #dropped(id: string): 'not_found' {
-    this.#with.store.drop(id)
-    return 'not_found'
   }
 
   /** The calendar as the page shows it, with what its events in Hypersona say. */
-  async #shown(row: Row): Promise<Calendar> {
-    const { now } = this.#with
-    const { id, name, persona, folderName: folder, colour, source, site, paused, allowed, updated } = row
-    const state = !allowed ? 'waiting' : paused ? 'paused' : needsLink(row, now()) ? 'needs_link' : 'following'
+  async #shown(place: Place, calendar: SyncedCalendar, folders: Folder[]): Promise<Calendar> {
+    const { now, address } = this.#with
+    const { id, persona } = place
+    const { data } = calendar
+    const { name, folder, color, paused } = data
+    const state = paused ? 'paused' : needsLink(data, now()) ? 'needs_link' : 'following'
+    const tried = this.#tried.get(id)
+    const updated = upToDate(data, [persona.updated, tried?.worked ? tried.at : undefined])
     return {
-      id, name, persona, folder, colour, source, site, state,
+      id, name, persona: persona.id, state,
+      folder: folders.find(one => one.id === folder)?.name ?? name,
+      colour: COLOURS.includes(color as Colour) ? color as Colour : 'blue',
+      ...originOf(data, address),
       ...(updated === undefined ? {} : { updated: new Date(updated).toISOString() }),
-      ...(state === 'waiting' || state === 'paused' ? { coming: [] } : await this.#agenda(row)),
+      ...(paused ? { coming: [] } : await this.#agenda(calendar, place.storage)),
     }
   }
 
-  /** What its events say. The page still shows the calendar itself while Hypersona can't be reached. */
-  async #agenda(row: Row): Promise<Pick<Calendar, 'coming' | 'next'>> {
-    const { people, store, now, log } = this.#with
-    const today = dayStart(now(), row.timeZone)
-    const end = today + SHOWN
+  /** What its events say. An event that can't be read just now is left out, and the page says so. */
+  async #agenda({ resource, etag, data }: SyncedCalendar, storage: PersonaStorage): Promise<Pick<Calendar, 'coming' | 'next' | 'unread'>> {
+    const { now, log } = this.#with
+    const timeZone = zoneOf(data)
+    const today = dayStart(now(), timeZone)
     let problem: unknown
-    // Whatever can't be read now is left out. After the first of those only what is in memory is shown.
-    const read = async (one: KeptEvent) => {
+    const events = await parallel((data.upcoming ?? []).slice(0, MOST_SHOWN), async (address) => {
+      const known = this.#read.get(address)
+      if (known?.version === etag) return known.event
+      // After the first that can't be read only what is in memory is shown.
+      if (problem !== undefined) return known?.event
       try {
-        return await this.#event(row, one, problem !== undefined)
+        const found = await storage.event(address)
+        if (found?.calendar !== resource) return undefined
+        const event = eventOf(found)
+        this.#read.set(address, { version: etag, event })
+        return event
       }
       catch (error) {
         if (refused(error)) throw error
         problem ??= error
-        return 'unread'
+        return known?.event
       }
-    }
-    try {
-      await this.#refresh(row, today, read)
-      // With nothing in these days, the first event after them is what comes next.
-      const soonest = store.ahead(row.id, today, MOST_SHOWN).filter(({ next }, index) => index === 0 || next! < end)
-      const events = (await parallel(soonest, read)).filter(event => typeof event === 'object')
-      const coming = happenings(events, today, end, row.timeZone)
-      const [next] = firstOf(events, now(), 1, row.timeZone)
-      return { coming, ...(next === undefined ? {} : { next }) }
-    }
-    catch (error) {
-      if (!refused(error)) throw error
-      people.lost(row.persona, now())
-      return { coming: [] }
-    }
-    finally {
-      if (problem !== undefined) log('request.failed', problem)
-    }
-  }
-
-  /** Works out when the series happen next, for those that were last looked at before today. */
-  async #refresh(row: Row, today: number, read: (one: KeptEvent) => Promise<CalendarEvent | 'unread' | undefined>): Promise<void> {
-    const { store } = this.#with
-    const series = store.ahead(row.id, today, MOST_SHOWN).filter(({ repeats, next }) => repeats !== 'no' && next! < today)
-    await parallel(series, async (one) => {
-      const event = await read(one)
-      if (event !== 'unread') store.later(row.id, one.key, event ? nextOf(event, today, row.timeZone) : null)
     })
-  }
-
-  async #event({ storage }: Row, { resource, print }: KeptEvent, onlyMemory: boolean): Promise<CalendarEvent | 'unread' | undefined> {
-    const known = this.#read.get(resource)
-    if (known?.print === print) return known.event
-    if (onlyMemory) return 'unread'
-    const data = await this.#storage(storage).event(resource)
-    if (!data) return undefined
-    const event = eventOf(data)
-    this.#read.set(resource, { print, event })
-    return event
+    if (problem !== undefined) log('request.failed', problem)
+    const told = events.filter(event => event !== undefined)
+    const [next] = firstOf(told, now(), 1, timeZone)
+    return { coming: happenings(told, today, today + SHOWN, timeZone), ...(next === undefined ? {} : { next }), ...(problem === undefined ? {} : { unread: true }) }
   }
 
   async #look(link: string, timeZone: string): Promise<Look> {
@@ -457,19 +400,30 @@ export class Calendars {
     return { found }
   }
 
-  /** Asks whether the app may still work on a persona: what the page shows can come from memory, or be nothing at all. */
-  async #knock({ id, storage }: { id: string, storage: string }): Promise<void> {
-    try {
-      await this.#reach(id, () => this.#storage(storage).knock())
-    }
-    catch (error) {
-      this.#with.log('request.failed', error)
-    }
+  /** The synced calendars of a persona, without those that are being removed. */
+  async #all(storage: PersonaStorage): Promise<SyncedCalendar[]> {
+    return (await storage.calendars()).filter(({ data }) => data.syncToken !== REMOVING)
   }
 
-  /** Whether there are as many calendars as one person can have, with those that are being added. */
-  #full(): boolean {
-    return this.#with.store.all().length + this.#adding >= MOST_CALENDARS
+  /** Does something with a calendar of this person. */
+  async #at<T>(since: number, id: string, work: (place: Place, calendar: SyncedCalendar) => Promise<T | 'not_found'>): Promise<T | 'not_found' | undefined> {
+    const { people } = this.#with
+    if (people.ended(since)) return undefined
+    const [, one, name] = /^([^.]+)\.([^.]+)$/u.exec(id) ?? []
+    const persona = one === undefined ? undefined : people.get(one)
+    if (!persona?.allowed) return 'not_found'
+    const storage = this.#storage(persona.storage)
+    const resource = storage.named(name!)
+    if (resource === undefined) return 'not_found'
+    return this.#reach(persona.id, async () => {
+      const calendar = await storage.calendar(resource)
+      return calendar && calendar.data.syncToken !== REMOVING ? work(this.#place(persona, resource), calendar) : 'not_found'
+    })
+  }
+
+  #place(persona: PersonaRow, resource: string): Place {
+    const storage = this.#storage(persona.storage)
+    return { id: `${persona.id}.${storage.nameOf(resource)}`, persona, storage, resource }
   }
 
   /** Does something in a persona, and notices when the person no longer lets the app in. */
@@ -490,23 +444,6 @@ export class Calendars {
     this.#storages.set(storage, known)
     return known
   }
-
-  #row(since: number, id: string): Row | 'not_found' | undefined {
-    const { people, store } = this.#with
-    if (people.ended(since)) return undefined
-    const row = store.get(id)
-    return row && !row.removing ? row : 'not_found'
-  }
-
-  #sleep(): void {
-    const soonest = this.#with.store.soonest(DAY)
-    if (soonest !== undefined) this.#with.wake(soonest)
-  }
-}
-
-/** A calendar whose persona is not connected, without what was read from there before. */
-function waiting({ next: _, ...calendar }: Calendar): Calendar {
-  return { ...calendar, state: 'waiting', coming: [] }
 }
 
 function emptyWhenGone(error: unknown): [] {
@@ -521,9 +458,18 @@ function cleaned(link: string): string | { problem: LinkProblem } {
   return 'problem' in address ? address : address.url.href
 }
 
-/** What a card shows of a synced calendar. Another app can have changed it. */
-function seen({ data: { name, folder, color, paused } }: SyncedCalendar): Pick<Row, 'name' | 'folder' | 'colour' | 'paused'> {
-  return { name, folder, colour: COLOURS.includes(color as Colour) ? color as Colour : 'blue', paused: paused ?? false }
+/** Where a calendar comes from. Another app can have written a link that is none. */
+function originOf({ link, name }: SyncedCalendarData, address: string): Pick<Calendar, 'source' | 'site'> {
+  const clean = cleaned(link)
+  return typeof clean === 'string' ? sourceOf(clean, address) : { source: 'web', site: name }
+}
+
+/** When the events were last known to be up to date, or began to fall behind. */
+function upToDate(data: SyncedCalendarData, rounds: (number | undefined)[]): number | undefined {
+  const [latest] = historyOf(data)
+  if (latest === undefined) return undefined
+  const at = Date.parse(latest.at)
+  return data.paused || 'problem' in latest ? at : Math.max(at, ...rounds.map(round => round ?? 0))
 }
 
 /** The first events to come, and the series: enough to know what happens next without working out every one. */

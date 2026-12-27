@@ -9,7 +9,7 @@ const event = (key: string, days: number, more: Partial<CalendarEvent> = {}): Ca
   const start = NOW.getTime() + days * DAY
   return { key, uid: key, summary: `Event ${key}`, start: new Date(start).toISOString(), end: new Date(start + 3_600_000).toISOString(), timeZone: 'Europe/Brussels', ...more }
 }
-const nothing = { add: [], change: [], remove: [], rename: [], doubtful: false }
+const nothing = { add: [], change: [], remove: [], doubtful: false }
 const plan = (before: CalendarEvent[], after: CalendarEvent[], since?: Date) => planUpdate(before.map(keptOf), { events: after, unreadable: 0, unreadableNames: [] }, NOW, since)
 const ten = Array.from({ length: 10 }, (_, index) => event(`e${index}`, index + 1))
 
@@ -89,13 +89,13 @@ describe('a calendar that is not itself', () => {
 
   it('recognises its events when they all get another name', () => {
     const again = ten.map((one, index) => ({ ...one, key: `other ${index}`, uid: `other ${index}` }))
-    expect(plan(ten, again)).toEqual({ ...nothing, rename: ten.map(({ key }, index) => ({ from: key, to: `other ${index}` })) })
+    expect(plan(ten, again)).toEqual(nothing)
   })
 
   it('keeps two events that say the same apart', () => {
     const twice = [ten[0]!, { ...ten[0]!, key: 'twin' }]
     expect(plan([], twice).add).toHaveLength(2)
-    expect(plan(twice, twice.map(one => ({ ...one, key: `${one.key} 2` }))).rename).toHaveLength(2)
+    expect(plan(twice, twice.map(one => ({ ...one, key: `${one.key} 2` })))).toEqual(nothing)
     expect(plan(twice, [ten[0]!]).remove).toEqual(['twin'])
   })
 })
@@ -144,7 +144,7 @@ describe('update after update of a calendar file', () => {
   it('plans thousands of events that say the same at once', () => {
     const same = Array.from({ length: 20_000 }, (_, index) => event(`a${index}`, 1, { uid: `a${index}` }))
     const began = performance.now()
-    expect(plan(same, same.map(one => ({ ...one, key: `b${one.key}` }))).rename).toHaveLength(20_000)
+    expect(plan(same, same.map(one => ({ ...one, key: `b${one.key}` })))).toEqual(nothing)
     expect(performance.now() - began).toBeLessThan(1_500)
   })
 })

@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto'
 import type { CalendarEvent, Reading } from '../calendar/read.ts'
 
-/** What is remembered of an event that was written. */
+/** An event as it was written before. */
 export interface Kept {
   key: string
   /** The event's own name in the calendar, or its key when it has none. The times of one series share it. */
@@ -26,8 +26,6 @@ export interface Plan {
   change: CalendarEvent[]
   /** Keys of events that are gone. */
   remove: string[]
-  /** Events that stayed the same under another key. Only what is remembered changes. */
-  rename: { from: string, to: string }[]
   /** The calendar suddenly misses most of its events: nothing is added or taken away this time. */
   doubtful: boolean
 }
@@ -51,7 +49,7 @@ export function planUpdate(kept: Kept[], reading: Told, now: Date, doubtfulSince
   const fresh = events.filter(event => !known.has(event.key))
   const missing = kept.filter(({ key }) => !found.has(key))
 
-  const { add, rename, gone } = renamed(fresh, missing)
+  const { add, gone } = withoutRenamed(fresh, missing)
   const told = tells(reading, now.getTime())
   const remove = gone.filter(told).map(({ key }) => key)
 
@@ -59,7 +57,7 @@ export function planUpdate(kept: Kept[], reading: Told, now: Date, doubtfulSince
   const waited = doubtfulSince !== undefined && now.getTime() - doubtfulSince.getTime() >= PATIENCE
   // An empty calendar never takes anything away: a website that lost its calendar looks just like it.
   const doubtful = remove.length > 0 && (events.length === 0 || (most && !waited))
-  return doubtful ? { add: [], change, remove: [], rename, doubtful } : { add, change, remove, rename, doubtful }
+  return doubtful ? { add: [], change, remove: [], doubtful } : { add, change, remove, doubtful }
 }
 
 /**
@@ -80,25 +78,19 @@ function tells({ events, unreadable, unreadableNames, fullFrom }: Told, now: num
   return ({ name, begins, repeats }) => !broken.has(name) && begins < full && begins >= from[repeats]
 }
 
-/** Finds the new events that say just what a missing one said. */
-function renamed(fresh: CalendarEvent[], missing: Kept[]): { add: CalendarEvent[], rename: Plan['rename'], gone: Kept[] } {
+/** Leaves out the new events that say just what a missing one said: that is the same event under another name. */
+function withoutRenamed(fresh: CalendarEvent[], missing: Kept[]): { add: CalendarEvent[], gone: Kept[] } {
   const byPrint = new Map<string, Kept[]>()
   for (const one of missing) {
     const same = byPrint.get(one.print)
     if (same) same.push(one)
     else byPrint.set(one.print, [one])
   }
-  const add: CalendarEvent[] = []
-  const rename: Plan['rename'] = []
-  for (const event of fresh) {
-    const same = byPrint.get(printOf(event))?.pop()
-    if (same) rename.push({ from: same.key, to: event.key })
-    else add.push(event)
-  }
-  return { add, rename, gone: [...byPrint.values()].flat() }
+  const add = fresh.filter(event => byPrint.get(printOf(event))?.pop() === undefined)
+  return { add, gone: [...byPrint.values()].flat() }
 }
 
-/** What to remember of an event once it is written. */
+/** What counts of an event that was written before. */
 export function keptOf(event: CalendarEvent): Kept {
   const { key, uid, start, recurrence } = event
   return { key, name: uid ?? key, print: printOf(event), begins: Date.parse(start), repeats: repeatsOf(recurrence) }
@@ -110,7 +102,7 @@ function repeatsOf(rule: string | undefined): Kept['repeats'] {
 }
 
 /** Two events have the same print when they say the same, whatever name the calendar gives them. */
-function printOf(event: CalendarEvent): string {
+export function printOf(event: CalendarEvent): string {
   const ordered = Object.entries(event)
     .filter(([field]) => field !== 'key' && field !== 'uid')
     .sort(([a], [b]) => a < b ? -1 : 1)

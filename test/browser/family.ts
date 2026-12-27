@@ -41,8 +41,8 @@ export const HOME: Home = { personas: PERSONAS, calendars: [AGENDA, CLUB, WORK, 
 export const EMPTY: Home = { personas: PERSONAS, calendars: [] }
 export const BROKEN_CLUB: Calendar = { ...CLUB, state: 'needs_link', updated: '2026-12-26T17:00:00+01:00' }
 export const PROBLEMS: Home = {
-  personas: [PERSONAS[0]!, { ...PERSONAS[1]!, connected: false }],
-  calendars: [AGENDA, BROKEN_CLUB, WORK, { ...SCHOOL, state: 'waiting' }, { ...SHARED, state: 'waiting' }],
+  personas: [PERSONAS[0]!, { ...PERSONAS[1]!, connected: false, waiting: true }],
+  calendars: [AGENDA, BROKEN_CLUB, WORK],
 }
 
 export const FOUND: Found = {
@@ -53,6 +53,6 @@ export const FOLDERS: Folder[] = [{ id: 'f1', name: 'Events' }, { id: 'f2', name
 
 export const DETAILS: CalendarDetails = {
   ...AGENDA, events: 212, open: 'https://app.hypersona.org/',
-  updates: [{ at: updated(12), added: 2, changed: 1, removed: 0 }, { at: updated(72), added: 0, changed: 0, removed: 0 }, { at: updated(132), added: 0, changed: 0, removed: 0 }],
+  updates: [{ at: updated(12), added: 2, changed: 1, removed: 0 }, { at: updated(72), added: 0, changed: 3, removed: 1 }, { at: updated(4_000), added: 209, changed: 0, removed: 0 }],
 }
-export const BROKEN: CalendarDetails = { ...BROKEN_CLUB, events: 31, updates: [{ at: updated(52), problem: 'gone' }, { at: '2026-12-26T17:00:00+01:00', added: 0, changed: 0, removed: 0 }] }
+export const BROKEN: CalendarDetails = { ...BROKEN_CLUB, events: 31, updates: [{ at: updated(52), problem: 'gone' }, { at: '2026-12-20T17:00:00+01:00', added: 31, changed: 0, removed: 0 }] }

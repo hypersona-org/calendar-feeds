@@ -134,9 +134,14 @@ function rootOf(storage: string): string {
 }
 
 function contextOf({ name, targetClass, properties }: typeof KINDS[number]) {
+  return { [name]: targetClass, ...termsOf(properties) }
+}
+
+function termsOf(properties: typeof KINDS[number]['properties']): Record<string, unknown> {
   const TYPES: Record<string, string> = { iri: '@id', dateTime: 'http://www.w3.org/2001/XMLSchema#dateTime' }
-  return {
-    [name]: targetClass,
-    ...Object.fromEntries(Object.entries(properties).map(([field, { iri, kind }]) => [field, { '@id': iri, ...(TYPES[kind] ? { '@type': TYPES[kind] } : {}) }])),
-  }
+  return Object.fromEntries(Object.entries(properties).map(([field, property]) => {
+    const inside = property.kind === 'node' ? { '@context': { [property.node!.name]: property.node!.targetClass, ...termsOf(property.properties!) } } : {}
+    const choices = property.kind === 'enum' ? { '@type': '@vocab', '@context': { ...property.values } } : {}
+    return [field, { '@id': property.iri, ...(TYPES[property.kind] ? { '@type': TYPES[property.kind] } : {}), ...inside, ...choices }]
+  }))
 }
