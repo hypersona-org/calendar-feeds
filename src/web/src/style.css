@@ -39,6 +39,18 @@
 }
 
 @layer components {
+  .legal { @apply mx-auto px-4 pt-6 pb-16; max-width: 760px; line-height: 1.6; }
+  .legal nav { @apply mb-9 flex gap-5 text-sm; }
+  .legal :is(p, ul) { margin-top: 12px; }
+  .legal a { @apply underline; }
+  .legal nav a:not([aria-current]) { @apply text-muted no-underline; }
+  .legal h2 { @apply text-xl; margin-top: 34px; }
+  .legal ul { list-style: disc; padding-left: 20px; }
+  .legal .version { @apply text-sm text-muted; }
+  .legal .draft { @apply font-bold; }
+  .legal table { @apply bg-white text-sm; display: block; margin-top: 14px; overflow-x: auto; border-radius: 17px; }
+  .legal :is(th, td) { @apply text-left align-top; min-width: 150px; padding: 12px 14px; border-bottom: 1px solid var(--color-line); }
+
   .card { @apply bg-white; border-radius: 26px; box-shadow: 0 1px 2px rgb(12 35 64 / .06), 0 14px 40px rgb(12 35 64 / .07); }
   .number { @apply font-head font-bold; letter-spacing: -.025em; line-height: 1.08; }
   .label { @apply text-[15px] font-[650]; padding: 18px 0 8px; @variant sm { padding: 22px 0 9px; } }

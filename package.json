@@ -43,6 +43,7 @@
     "eslint": "10.17.0",
     "eslint-plugin-vue": "10.14.0",
     "globals": "17.15.1",
+    "marked": "18.4.4",
     "miniflare": "5.20261217.1",
     "playwright": "1.66.0",
     "typescript": "6.0.3",
