@@ -9,8 +9,10 @@ export type Source = 'google' | 'outlook' | 'apple' | 'web'
 export interface Persona {
   id: string
   name: string
-  /** False once the person took the access back: its calendars wait until it is connected again. */
+  /** False once the person took the access back. What it holds can't be seen until it is connected again. */
   connected: boolean
+  /** It is not connected any more, and was before: its calendars wait. */
+  waiting?: true
 }
 
 export interface Happening {
@@ -27,8 +29,6 @@ export type CalendarState =
   | 'paused'
   /** The link stopped working and has to be replaced. */
   | 'needs_link'
-  /** The persona it goes to is no longer connected. */
-  | 'waiting'
 
 export interface Calendar {
   id: string
@@ -46,9 +46,11 @@ export interface Calendar {
   coming: Happening[]
   /** What happens next, also when that is later. */
   next?: Happening
+  /** Hypersona could not give every event just now, so some may be missing above. */
+  unread?: true
 }
 
-/** `GET /api/home`. Answers 401 when nobody is signed in. */
+/** `GET /api/home`. Answers 401 when nobody is signed in, and with an error when Hypersona can't be reached. */
 export interface Home {
   personas: Persona[]
   calendars: Calendar[]
@@ -59,11 +61,14 @@ export interface CalendarDetails extends Calendar {
   events: number
   /** A page where the person can read their events, when Hypersona gives one. */
   open?: string
-  /** The latest updates, the newest first. */
+  /** The latest updates that changed something, began to fail or worked again, the newest first. */
   updates: Update[]
 }
 
-export type Update = { at: string } & ({ added: number, changed: number, removed: number } | { problem: LinkProblem })
+export type Update = { at: string } & ({ added: number, changed: number, removed: number } | { problem: UpdateProblem })
+
+/** What went wrong with an update: something with the link, or Hypersona did not take it. It is tried again. */
+export type UpdateProblem = LinkProblem | 'not_saved'
 
 /** Why a link cannot be followed. */
 export type LinkProblem =
@@ -78,7 +83,13 @@ export type LinkProblem =
   | 'too_slow'
   | 'too_large'
 
-/** `POST /api/look` with `{ link }`: what a link holds, before anything is kept. */
+/** `POST /api/look`: what a link holds, before anything is kept. */
+export interface LookAt {
+  link: string
+  /** Where the person is, by its IANA name: a calendar can leave out in which time zone it is. */
+  timeZone: string
+}
+
 export type Look = { found: Found } | { problem: LinkProblem }
 
 export interface Found {
@@ -102,6 +113,7 @@ export interface NewCalendar {
   /** A folder that exists, or the name of a new one. */
   folder: { id: string } | { name: string }
   colour: Colour
+  timeZone: string
 }
 
 /** Stands for the Belgian public holidays, which this service knows itself. */

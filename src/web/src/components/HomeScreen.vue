@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowUpRight, Check, House, Plus, Unlink } from '@lucide/vue'
 import { computed } from 'vue'
-import type { Calendar, Home } from '../../../shared/api.ts'
+import type { Home, Persona } from '../../../shared/api.ts'
 import { CHRONICLE, connectAddress } from '../lib/addresses.ts'
 import { dateWords } from '../lib/days.ts'
 import { usePhone } from '../lib/screen.ts'
@@ -10,7 +10,7 @@ import ComingDays from './ComingDays.vue'
 import NoticeBar from './NoticeBar.vue'
 import PersonaMark from './PersonaMark.vue'
 
-const props = defineProps<{ home: Home, now: Date, added?: string | undefined }>()
+const props = defineProps<{ home: Home, now: Date, added?: string | undefined, missed?: string | undefined }>()
 const emit = defineEmits<{ add: [], open: [id: string], resume: [id: string] }>()
 
 const phone = usePhone()
@@ -20,15 +20,13 @@ const groups = computed(() => props.home.personas
     // A calendar that was just added stands first.
     calendars: props.home.calendars.filter(calendar => calendar.persona === persona.id).sort((a, b) => Number(b.id === props.added) - Number(a.id === props.added)),
   }))
-  .filter(({ persona, calendars }) => persona.connected || calendars.length > 0))
+  .filter(({ persona }) => persona.connected))
 const canAdd = computed(() => !props.added && props.home.personas.some(({ connected }) => connected))
 const broken = computed(() => props.home.calendars.filter(({ state }) => state === 'needs_link'))
-// A persona without calendars is only missed when there is no other to add one to.
-const lost = computed(() => props.home.personas.filter(({ connected }) => !connected)
-  .map(persona => ({ persona, calendars: props.home.calendars.filter(calendar => calendar.persona === persona.id) }))
-  .filter(({ calendars }) => calendars.length > 0 || !props.home.personas.some(({ connected }) => connected)))
+// A persona that never was connected is only missed right after trying that, or when there is no other to add a calendar to.
+const lost = computed(() => props.home.personas.filter(({ id, connected, waiting }) => !connected && (waiting || id === props.missed || !props.home.personas.some(one => one.connected))))
 const isNew = computed(() => props.home.calendars.find(({ id }) => id === props.added))
-const following = computed(() => props.home.calendars.filter(({ state }) => state !== 'paused' && state !== 'waiting'))
+const following = computed(() => props.home.calendars.filter(({ state }) => state !== 'paused'))
 
 function nameOf(id: string): string {
   return props.home.personas.find(persona => persona.id === id)?.name ?? ''
@@ -37,10 +35,8 @@ function nameOf(id: string): string {
 /** Hypersona shows the switch off to who took the access back before, and without it nothing can be updated. */
 const SWITCH = 'In Hypersona, switch on “Works while you’re away”.'
 
-function waiting(calendars: Calendar[]): string {
-  if (calendars.length === 0) return `Its calendars can’t be updated yet. ${SWITCH}`
-  const all = calendars.map(({ name }) => name)
-  return `${new Intl.ListFormat('en-GB').format(all)} ${all.length === 1 ? 'waits' : 'wait'} until you connect it again. ${SWITCH}`
+function lostWords({ waiting }: Persona): string {
+  return `${waiting ? 'Its calendars wait until you connect it again.' : 'Its calendars can’t be updated yet.'} ${SWITCH}`
 }
 </script>
 
@@ -56,7 +52,7 @@ function waiting(calendars: Calendar[]): string {
         <template #icon><Unlink /></template>
         <button type="button" class="btn btn-main max-sm:w-full" @click="emit('open', calendar.id)">Add new link</button>
       </NoticeBar>
-      <NoticeBar v-for="{ persona, calendars } in lost" :key="persona.id" :title="`${persona.name} is ${calendars.length > 0 ? 'no longer' : 'not'} connected`" :text="waiting(calendars)">
+      <NoticeBar v-for="persona in lost" :key="persona.id" :title="`${persona.name} is ${persona.waiting ? 'no longer' : 'not'} connected`" :text="lostWords(persona)">
         <template #icon><House /></template>
         <a :href="connectAddress(persona.id)" class="btn btn-main max-sm:w-full"><span class="truncate">Connect {{ persona.name }}</span></a>
       </NoticeBar>
@@ -68,10 +64,10 @@ function waiting(calendars: Calendar[]): string {
 
     <section v-for="({ persona, calendars }, index) in groups" :key="persona.id">
       <h2 class="mx-1 mt-7 mb-3 flex items-center gap-2.5 text-[21px] tracking-[-.015em] sm:mt-[34px] sm:mb-3.5">
-        <PersonaMark :name="persona.name" /><span class="min-w-0">{{ persona.name }}</span><span v-if="!persona.connected" class="font-text text-[15px] font-medium tracking-normal whitespace-nowrap text-muted">Not connected</span>
+        <PersonaMark :name="persona.name" /><span class="min-w-0">{{ persona.name }}</span>
       </h2>
       <div class="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2 sm:gap-[18px] lg:grid-cols-3">
-        <CalendarCard v-for="calendar in calendars" :key="calendar.id" :calendar="calendar" :persona="persona.name" :now="now" :added="calendar.id === added" @open="emit('open', calendar.id)" @resume="emit('resume', calendar.id)" />
+        <CalendarCard v-for="calendar in calendars" :key="calendar.id" :calendar="calendar" :now="now" :added="calendar.id === added" @open="emit('open', calendar.id)" @resume="emit('resume', calendar.id)" />
         <button v-if="canAdd && index === groups.length - 1" type="button" class="grid min-h-[120px] place-items-center rounded-[26px] border-[2.5px] border-dashed border-[#b5cbdd] p-[18px] text-center font-[650] sm:min-h-[206px]" @click="emit('add')">
           <span><span class="mx-auto mb-3 grid size-12 place-items-center rounded-full bg-ink text-white"><Plus /></span>Add a calendar</span>
         </button>

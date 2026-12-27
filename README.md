@@ -18,11 +18,46 @@ It is also an example for developers: it shows how a service works on a person's
 
 ### What is kept here
 
-Each person has a database of their own, a Cloudflare Durable Object in the EU. It holds the address and the name of each persona they connected, when, whether the app may work while they are away, and when they last signed out. `DELETE /api/me` removes all of it. No calendar link, no event and no token is in it.
+Each person has a database of their own, a Cloudflare Durable Object in the EU. It holds:
+
+- of each persona they connected: its address and name, when, and whether the app may work while they are away or since when not;
+- how the last update of each persona went: when, how often it failed since, and when the next one is;
+- when they last signed out, and when they opened a link in the last hour, without which link.
+
+Nothing about a calendar or an event is in it, and no token is kept anywhere. The calendars, with their links, the choices about them and how each of them is going, are in the person's Hypersona, and so are the events. What the page shows is read from there and forgotten again when the app goes to sleep. `DELETE /api/me` ends an update that is under way and removes the whole database. What is in Hypersona stays there.
+
+### What is kept in Hypersona
+
+Each calendar is a document of the kind `SyncedCalendar`, which other apps can read and change too. Next to its name, link, folder, colour, time zone and whether it is paused, the app writes three things in it:
+
+| Field | What it holds |
+| --- | --- |
+| `updates` | The latest ten updates that changed something, began to fail or worked again: how many events were added, changed and removed, how many there are, or what the problem is. |
+| `upcoming` | The events that happen in the coming five weeks and the first one after that, a hundred at most. With it the page finds what comes next without reading every event. |
+| `syncToken` | What the app noted when it last read the calendar: a hash of the link and of what the calendar said, when that was, and what the website calls that version. It counts only for the same link and for a week. |
+
+`src/server/calendars/going.ts` reads and writes these. Whatever it can't make sense of counts as absent, and so does a moment in the future.
+
+### How a calendar stays up to date
+
+`src/server/calendars/` does this for each person apart, and Cloudflare wakes that person's database when the next persona's time has come.
+
+1. It reads the persona's synced calendars in Hypersona, so a change made there counts: another name, a pause, or that one was deleted.
+2. It opens the link of each, and asks only for what is new when the website can tell. When the calendar says the same as the last time, that is all, and nothing is written.
+3. Otherwise it reads the events in the calendar's folder, compares and writes what changed. An update that is broken off is simply done again, and no event is added twice. Where several events share a `UID`, each of them is known by its start as well.
+4. It writes how it went in the synced calendar.
+
+- Calendars are updated every hour, give or take five minutes. **Update now** works once a minute, and a person opens at most 60 links an hour and follows at most 20 calendars. When other apps added more to a persona, each round updates 20 of them, not always the same.
+- What fails is tried again after one hour, two hours, four, up to a day, whether it is one website or Hypersona. The page asks for a new link when the link itself was wrong for a day, or when nothing came for two weeks. After two weeks it is no longer tried.
+- Of each calendar the first 2,000 events count, from one year back.
+- The website has the last word on its events: a change someone makes to one in Hypersona, or an event they delete, comes back with the calendar's next change. An event that the person or another app took out of its synced calendar is left alone, and so are the people who were added to one.
+- Deleting the folder in Hypersona pauses its calendar. Resuming makes a new folder.
+- Following a calendar again takes over the events that stayed.
+- Without the person's permission no website is asked anything, and Hypersona only once a day whether the app may work again. The page can't show that persona's calendars then. After 30 days without it the persona is removed here, and with the last persona the whole database.
 
 ### How often someone may try
 
-Hypersona counts what it is asked by the address it comes from, and everyone who uses this app comes from Cloudflare's. So each visitor may open an address under `/auth/` ten times a minute, and is told to try again later after that, before Hypersona is asked anything. IPv6 addresses of the same /64 count as one visitor.
+Hypersona counts what it is asked by the address it comes from, and everyone who uses this app comes from Cloudflare's. So each visitor may open an address under `/auth/` ten times a minute, and is told to try again later after that, before Hypersona is asked anything. When the counting itself fails, everyone is let through. IPv6 addresses of the same /64 count as one visitor.
 
 ### Settings
 
@@ -46,6 +81,7 @@ A line is one of these events with the name, the code and the status of an error
 | `connect.not_started` | Hypersona could not be asked to sign someone in. |
 | `connect.not_finished` | Someone came back from Hypersona and could not be signed in. |
 | `request.failed` | Anything else went wrong while answering. |
+| `update.failed` | An update could not be finished. It is tried again after one hour, two hours, four, up to a day. |
 
 ### How a link is opened
 
@@ -74,7 +110,7 @@ The Belgian public holidays, for who has no link at hand, are worked out in `src
 
 ### What an update changes
 
-`planUpdate` in `src/server/update/plan.ts` compares what a calendar tells now with what was written before. An event only goes when the calendar shows that it is gone:
+`planUpdate` in `src/server/update/plan.ts` compares what a calendar tells now with its events in Hypersona. An event only goes when the calendar shows that it is gone:
 
 - What has begun stays, because many websites list only what comes from today on, or from last week on. So an event that is deleted there after it began stays here.
 - A series without an end goes as soon as the calendar leaves it out. One that ends on a day or after a number of times goes when the calendar still tells about something that was over before the series began.
@@ -112,8 +148,8 @@ The browser tests need Chromium once: `npx playwright install chromium`. To use 
 | `src/server/` | The server. It knows nothing of Cloudflare. |
 | `src/worker/` | The Worker: it gives the server what the platform offers. |
 | `src/web/` | The page. |
-| `src/shared/api.ts` | What the page and the server say to each other. The server answers the first of these requests; the ones about calendars are still to come. |
-| `test/` | The tests. `test/browser/` opens the built page on a computer and a phone, with a made-up family behind it. `test/worker/` runs the built Worker, with a made-up Hypersona (`test/hypersona.ts`) outside it. |
+| `src/shared/api.ts` | What the page and the server say to each other. |
+| `test/` | The tests. `test/browser/` opens the built page on a computer and a phone, with a made-up family behind it. `test/worker/` runs the built Worker, with a made-up Hypersona (`test/hypersona.ts` and `test/storages.ts`) outside it. `test/world.ts` puts the whole app together with a clock of its own. |
 
 ## Put it online
 

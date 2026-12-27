@@ -31,7 +31,14 @@ const problem = (word: string) => ({ state: 'failed', problem: word })
 describe('opening a link', () => {
   it('gives the text and the version', async () => {
     const net = internet({ [LINK]: () => new Response('BEGIN:VCALENDAR é', { headers: { ETag: '"1"' } }) })
-    expect(await open(net)).toEqual({ state: 'read', text: 'BEGIN:VCALENDAR é', version: '"1"' })
+    expect(await open(net)).toEqual({ state: 'read', text: 'BEGIN:VCALENDAR é', version: { host: 'school.example.org', tag: '"1"' } })
+  })
+
+  it('reads the letters the website says it writes in', async () => {
+    const latin = (type: string) => internet({ [LINK]: () => new Response(new Uint8Array([0x63, 0x61, 0x66, 0xE9]), { headers: { 'Content-Type': type } }) })
+    expect(await open(latin('text/calendar; charset=iso-8859-1'))).toMatchObject({ text: 'café' })
+    expect(await open(latin('text/calendar; charset="windows-1252"'))).toMatchObject({ text: 'café' })
+    expect(await open(latin('text/calendar; charset=nonsense'))).toMatchObject({ text: 'caf\uFFFD' })
   })
 
   it('sends nothing that tells who asks', async () => {
@@ -42,7 +49,7 @@ describe('opening a link', () => {
 
   it('asks only for what changed when it knows a version', async () => {
     const net = internet({ [LINK]: () => new Response(null, { status: 304 }) })
-    expect(await open(net, { version: '"1"' })).toEqual({ state: 'unchanged' })
+    expect(await open(net, { version: { host: 'school.example.org', tag: '"1"' } })).toEqual({ state: 'unchanged' })
     expect(net.asked[0]!.headers.get('If-None-Match')).toBe('"1"')
     expect(await open(net)).toEqual(problem('unreachable'))
   })
@@ -67,10 +74,13 @@ describe('an address that leads elsewhere', () => {
     const net = internet({
       [LINK]: to('/new.ics', 301),
       'https://school.example.org/new.ics': to('https://files.example.net/a.ics', 307),
-      'https://files.example.net/a.ics': () => new Response('x'),
+      'https://files.example.net/a.ics': () => new Response('x', { headers: { ETag: '"2"' } }),
     })
-    expect(await open(net, { version: '"1"' })).toMatchObject({ state: 'read' })
-    expect(net.asked.map(({ headers }) => headers.get('If-None-Match'))).toEqual(['"1"', '"1"', null])
+    const versions = () => net.asked.splice(0).map(({ headers }) => headers.get('If-None-Match'))
+    expect(await open(net, { version: { host: 'school.example.org', tag: '"1"' } })).toMatchObject({ state: 'read', version: { host: 'files.example.net', tag: '"2"' } })
+    expect(versions()).toEqual(['"1"', '"1"', null])
+    await open(net, { version: { host: 'files.example.net', tag: '"2"' } })
+    expect(versions()).toEqual([null, null, '"2"'])
   })
 
   it('is refused when it leads to a place that is not public', async () => {

@@ -1,6 +1,8 @@
 /** A made-up Hypersona: the part of its sign-in that this app uses, strict where the real one is. */
 import { createLocalJWKSet, jwtVerify, SignJWT, calculateJwkThumbprint, type JWK } from 'jose'
 
+import { FakeStorages } from './storages.ts'
+
 export interface Someone { person: string, persona: string, name?: string }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status })
@@ -16,6 +18,12 @@ export class FakeHypersona {
   /** The storages the app may work on by itself. */
   readonly allowed = new Set<string>()
   readonly live = new Set<string>()
+  /** What was asked of any other website, with whether a token came along. */
+  readonly elsewhere: { url: string, token: boolean }[] = []
+  /** What is in the personas. */
+  readonly storages: FakeStorages
+  /** The tokens of services, each with the storage it is for. */
+  readonly #services = new Map<string, string>()
   readonly base: string
   readonly #document: () => Promise<Record<string, unknown>>
   readonly #pushed = new Map<string, URLSearchParams>()
@@ -24,6 +32,7 @@ export class FakeHypersona {
   constructor(base: string, document: () => Promise<Record<string, unknown>>) {
     this.base = base
     this.#document = document
+    this.storages = new FakeStorages(base)
   }
 
   storage({ persona }: Someone): string {
@@ -32,8 +41,17 @@ export class FakeHypersona {
 
   readonly fetch: typeof fetch = async (input, init) => {
     const request = new Request(input, init)
-    const { pathname } = new URL(request.url)
+    const { origin, pathname } = new URL(request.url)
+    if (origin !== this.base) {
+      this.elsewhere.push({ url: request.url, token: request.headers.has('Authorization') })
+      return refuse('invalid_token', 401)
+    }
     if (pathname === '/.well-known/oauth-authorization-server') return json(this.#metadata())
+    if (!pathname.startsWith('/oauth/')) {
+      const storage = this.#services.get(request.headers.get('Authorization')?.slice('Bearer '.length) ?? '')
+      if (storage === undefined || !this.allowed.has(storage)) return json({ code: 'invalid_token' }, 401)
+      return this.storages.answer(request, storage)
+    }
     const form = new URLSearchParams(await request.text())
     this.asked.push({ path: pathname, form })
     if (pathname === '/oauth/par') return this.#push(form)
@@ -116,7 +134,9 @@ export class FakeHypersona {
       return refuse('invalid_grant')
     }
     if (!this.allowed.has(form.get('resource')!)) return refuse('invalid_grant')
-    return json({ access_token: crypto.randomUUID(), token_type: 'Bearer', expires_in: 300 })
+    const token = crypto.randomUUID()
+    this.#services.set(token, form.get('resource')!)
+    return json({ access_token: token, token_type: 'Bearer', expires_in: 300 })
   }
 }
 

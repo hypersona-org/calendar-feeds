@@ -289,7 +289,7 @@ function seriesOf(drafts: Draft[]): Map<string, Series> {
     const series = of(uid)
     // Some files give every event the same UID: those stay events of their own.
     if (!series.main || draft.at === series.main.at) series.main = draft
-    else of(`${uid} ${new Date(draft.at).toISOString()}`).main = draft
+    else of(`${uid} at ${new Date(draft.at).toISOString()}`).main = draft
   }
   return all
 }

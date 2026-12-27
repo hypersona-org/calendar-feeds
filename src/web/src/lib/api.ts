@@ -20,13 +20,16 @@ async function ask<T>(method: string, path: string, body?: unknown): Promise<T> 
   return await (answer.status === 204 ? undefined : answer.json()) as T
 }
 
+/** Where the person is, by its IANA name. */
+const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+
 const of = (id: string) => `/calendars/${encodeURIComponent(id)}`
 
 export const api = {
   home: () => ask<Home>('GET', '/home'),
-  look: (link: string) => ask<Look>('POST', '/look', { link }),
+  look: (link: string) => ask<Look>('POST', '/look', { link, timeZone: timeZone() }),
   folders: (persona: string) => ask<Folder[]>('GET', `/personas/${encodeURIComponent(persona)}/folders`),
-  add: (calendar: NewCalendar) => ask<{ id: string }>('POST', '/calendars', calendar),
+  add: (calendar: Omit<NewCalendar, 'timeZone'>) => ask<{ id: string }>('POST', '/calendars', { ...calendar, timeZone: timeZone() }),
   details: (id: string) => ask<CalendarDetails>('GET', of(id)),
   updateNow: (id: string) => ask<undefined>('POST', `${of(id)}/update`),
   follow: (id: string, following: boolean) => ask<undefined>('PATCH', of(id), { following }),

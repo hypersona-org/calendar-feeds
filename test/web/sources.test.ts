@@ -26,6 +26,7 @@ it('says what an update did', () => {
   expect(updateWords({ at, added: 2, changed: 1, removed: 0 })).toBe('2 added, 1 changed')
   expect(updateWords({ at, added: 0, changed: 0, removed: 0 })).toBe('Nothing new')
   expect(updateWords({ at, problem: 'gone' })).toBe('Link not found')
+  expect(updateWords({ at, problem: 'not_saved' })).toBe('Not saved yet')
 })
 
 it('names where a calendar is changed', () => {

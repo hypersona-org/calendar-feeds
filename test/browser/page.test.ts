@@ -57,7 +57,7 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await isSound(shown)
     await button(shown.page, 'Try it with Belgian public holidays').click()
     await shown.page.getByText('This website is too busy right now').waitFor()
-    expect(sent(shown)).toEqual([['POST', '/look', { link: 'holidays:be' }]])
+    expect(sent(shown)).toEqual([['POST', '/look', { link: 'holidays:be', timeZone: 'Europe/Brussels' }]])
   })
 
   it('shows the coming days and every calendar, and opens one', async () => {
@@ -87,8 +87,8 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await button(page, 'Add to Family').click()
     await page.getByText('Family trips is in your Family persona').waitFor()
     expect(sent(shown)).toEqual([
-      ['POST', '/look', { link: LINK }],
-      ['POST', '/calendars', { link: LINK, name: 'Family trips', persona: 'p2', colour: 'pink', folder: { id: 'f2' } }],
+      ['POST', '/look', { link: LINK, timeZone: 'Europe/Brussels' }],
+      ['POST', '/calendars', { link: LINK, name: 'Family trips', persona: 'p2', colour: 'pink', folder: { id: 'f2' }, timeZone: 'Europe/Brussels' }],
     ])
     await isSound(shown)
   })
@@ -98,7 +98,7 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await paste(shown.page, LINK)
     await button(shown.page, 'Add to Personal').click()
     await shown.page.getByText('That did not work. Try again in a moment.').waitFor()
-    expect(sent(shown).at(-1)).toEqual(['POST', '/calendars', { link: LINK, name: 'Family trips', persona: 'p1', colour: 'sun', folder: { name: 'Family trips' } }])
+    expect(sent(shown).at(-1)).toEqual(['POST', '/calendars', { link: LINK, name: 'Family trips', persona: 'p1', colour: 'sun', folder: { name: 'Family trips' }, timeZone: 'Europe/Brussels' }])
   })
 
   it('lets the arrow keys go through the folders, and Enter choose one', async () => {
@@ -146,7 +146,7 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
 
   it('says which calendars need something', async () => {
     const shown = await open({ 'GET /home': PROBLEMS, 'GET /calendars/c2': BROKEN })
-    await shown.page.getByText('School calendar and Shared family wait until you connect it again.').waitFor()
+    await shown.page.getByText('Family is no longer connected').waitFor()
     await shown.page.getByRole('link', { name: 'Connect Family' }).waitFor()
     await isSound(shown)
     await button(shown.page, 'Add new link').click()
@@ -189,6 +189,22 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await isSound(shown)
   })
 
+  it('says so when Hypersona can’t save or show events', async () => {
+    const unread = { coming: [], next: undefined, unread: true } as const
+    const answers: Answers = {
+      'GET /home': { ...HOME, calendars: [{ ...HOME.calendars[0]!, ...unread }] },
+      'GET /calendars/c1': { ...DETAILS, ...unread, updates: [{ at: DETAILS.updates[0]!.at, problem: 'not_saved' }] },
+    }
+    const shown = await open(answers, '/')
+    const words = shown.page.getByText('We can’t show the events right now').filter({ visible: true })
+    await words.waitFor()
+    await shown.page.getByRole('link', { name: DETAILS.name }).click()
+    await shown.page.getByText('Not saved yet').waitFor()
+    await words.waitFor()
+    expect(await shown.page.getByText('Nothing planned').count()).toBe(0)
+    await isSound(shown)
+  })
+
   it('removes a calendar and keeps its events, unless the person wants them gone', async () => {
     for (const events of ['keep', 'delete']) {
       const answers: Answers = { 'GET /home': HOME, 'GET /calendars/c1': DETAILS, [`DELETE /calendars/c1?events=${events}`]: 204 }
@@ -219,6 +235,20 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await shown.page.getByText('In Hypersona, switch on “Works while you’re away”.').waitFor()
     expect(await shown.page.getByRole('link', { name: `Connect ${persona.name}` }).getAttribute('href')).toBe(`/auth/connect?persona=${persona.id}`)
     await isSound(shown)
+  })
+
+  it('says once that a persona which was just connected may not be updated', async () => {
+    const [family, work] = [{ ...PERSONAS[0]!, connected: true }, { ...PERSONAS[1]!, connected: false }]
+    for (const calendars of [[], HOME.calendars.filter(({ persona }) => persona === family.id)]) {
+      const shown = await open({ 'GET /home': { personas: [family, work], calendars } }, `/?connect=${work.id}`)
+      const notice = shown.page.getByText(`${work.name} is not connected`)
+      await notice.waitFor()
+      await isSound(shown)
+      await shown.page.reload()
+      await shown.page.getByLabel('Your account').waitFor()
+      expect(await notice.count()).toBe(0)
+      await shown.page.context().close()
+    }
   })
 
   it('signs out', async () => {
