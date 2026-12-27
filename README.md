@@ -30,11 +30,12 @@ Hypersona counts what it is asked by the address it comes from, and everyone who
 | --- | --- |
 | `APP_URL` | The app's own address, such as `https://calendars.hypersona.org`. |
 | `HYPERSONA_URL` | The Hypersona it works with. |
+| `HYPERSONA_VERIFICATION` | Shows Hypersona who registered the app, before it is reviewed. Hypersona gives the value, `hsv_...`, to its developer. It is not a secret: it is in `/client.json`. Empty until then. |
 | `DATABASES` | Where the databases are: `eu`. Cloudflare's local runtime can't keep one in a region, so there it is `anywhere`. |
 | `COOKIE_KEY` | Secret. 32 bytes in base64url that encrypt the cookies. A new one signs everyone out. |
 | `SERVICE_KEY` | Secret. The private key the app signs in with, a JSON Web Key with a `kid`. |
 
-The app does not start without them, and says which one is wrong but never what it held. The first three are in `wrangler.jsonc`. `npm run keys` makes the two secrets.
+The app does not start without them, apart from `HYPERSONA_VERIFICATION`, and says which one is wrong but never what it held. The first four are in `wrangler.jsonc`. `npm run keys` makes the two secrets.
 
 ### What it logs
 
@@ -113,6 +114,20 @@ The browser tests need Chromium once: `npx playwright install chromium`. To use 
 | `src/web/` | The page. |
 | `src/shared/api.ts` | What the page and the server say to each other. The server answers the first of these requests; the ones about calendars are still to come. |
 | `test/` | The tests. `test/browser/` opens the built page on a computer and a phone, with a made-up family behind it. `test/worker/` runs the built Worker, with a made-up Hypersona (`test/hypersona.ts`) outside it. |
+
+## Put it online
+
+Merging the pull request that release-please keeps open makes a release (`.github/workflows/release.yml`). It puts nothing online: for that, the owner starts **Deploy** with the tag, and an older tag goes back to that release (`.github/workflows/deploy.yml`).
+
+Deploy takes its secrets from the GitHub environment `production`. Only the branch `main` may use that environment, and the owner approves each run.
+
+| Secret | What it is |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | A token that may edit Workers of the account and the routes of the one zone. |
+| `CLOUDFLARE_ACCOUNT_ID` | The Cloudflare account. |
+| `COOKIE_KEY`, `SERVICE_KEY` | The app's own two secrets. |
+
+To run a Calendar Feeds of your own, change the address in `wrangler.jsonc` to yours.
 
 ## Report a security problem
 

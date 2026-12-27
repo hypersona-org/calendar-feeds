@@ -12,7 +12,7 @@ export function clientId(address: string): string {
   return address + CLIENT_DOCUMENT
 }
 
-export function clientDocument({ address, serviceKey }: Settings): Record<string, unknown> {
+export function clientDocument({ address, serviceKey, verification }: Settings): Record<string, unknown> {
   const id = clientId(address)
   // Named one by one, so that the private part can never come along.
   const { kty, crv, x, y, kid } = serviceKey
@@ -29,6 +29,7 @@ export function clientDocument({ address, serviceKey }: Settings): Record<string
     'grant_types': ['authorization_code'],
     'response_types': ['code'],
     'token_endpoint_auth_method': 'none',
+    ...(verification === undefined ? {} : { 'hypersona_verification': verification }),
     'authentication': [{ id: `${id}#${kid}`, type: 'JsonWebKey', controller: id, publicKeyJwk: { kty, crv, x, y } }],
   }
 }

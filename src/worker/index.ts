@@ -16,6 +16,7 @@ export interface Env {
   DATABASES: string
   APP_URL: string
   HYPERSONA_URL: string
+  HYPERSONA_VERIFICATION: string
   COOKIE_KEY: string
   SERVICE_KEY: string
 }
