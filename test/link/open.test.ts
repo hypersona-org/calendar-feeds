@@ -1,3 +1,6 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { openLink, type Internet, type Opening } from '../../src/server/link/open.ts'
 
@@ -119,6 +122,21 @@ describe('a server that sends too much or too slowly', () => {
     expect(stopped).toBe(true)
     expect(await open(internet({ [LINK]: () => new Response('x', { headers: { 'Content-Length': '5000' } }) }), { limits })).toEqual(problem('too_large'))
     expect(await open(internet({ [LINK]: () => new Response('x'.repeat(1_000)) }), { limits })).toMatchObject({ state: 'read' })
+  })
+
+  it('is stopped at the size limit after unpacking: a small answer can hold a great deal', async () => {
+    const packed = gzipSync('x'.repeat(20_000_000))
+    const server = createServer((_, answer) => answer.writeHead(200, { 'Content-Encoding': 'gzip' }).end(packed))
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const { port } = server.address() as AddressInfo
+      const limits = { bytes: 5_000_000, milliseconds: 5_000, redirects: 5 }
+      expect(packed.length).toBeLessThan(limits.bytes)
+      expect(await open(internet({ [LINK]: () => fetch(`http://127.0.0.1:${port}/`) }), { limits })).toEqual(problem('too_large'))
+    }
+    finally {
+      server.close()
+    }
   })
 
   it('is stopped at the time limit, also when it sends a little all the time', async () => {

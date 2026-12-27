@@ -129,7 +129,7 @@ function versionOf(answer: Response): string | undefined {
   return version === null || version.length > 200 ? undefined : version
 }
 
-/** The text of an answer, counted as it comes in: what a server says about its size is not relied on. */
+/** The text of an answer, counted as it comes in and after unpacking: what a server says about its size is not relied on. */
 async function textOf(answer: Response, most: number): Promise<string> {
   if (Number(answer.headers.get('Content-Length') ?? 0) > most) {
     await answer.body?.cancel()
