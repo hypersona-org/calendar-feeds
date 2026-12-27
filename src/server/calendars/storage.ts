@@ -1,4 +1,8 @@
-/** What the app does in one persona's Hypersona: it keeps synced calendars, folders and the events in them. */
+/**
+ * What the app does in one persona's Hypersona: it keeps synced calendars, folders and the events in them. Other apps
+ * write there too, so an address in a document can lead anywhere. Nothing outside this storage is ever asked for.
+ */
+import { randomUUID } from 'node:crypto'
 import { createClient, LwsError, type Client, type Collection, type Entity } from '@hypersona-org/sdk'
 import type { TokenSource } from '@hypersona-org/sdk/oauth'
 import type { Folder } from '../../shared/api.ts'
@@ -26,13 +30,26 @@ const TRIES = 5
 
 export class PersonaStorage {
   readonly #client: Client
+  /** Every document and folder of the persona has an address that begins with this. */
+  readonly #within: string
   readonly #wait: Wait
   // What the SDK finds out about a kind is asked once.
   readonly #found = new Map<string, string>()
 
   constructor(storage: string, access: { auth: TokenSource, fetch: typeof fetch }, wait: Wait) {
     this.#client = createClient({ storage, ...access })
+    this.#within = new URL('.', storage).href
     this.#wait = wait
+  }
+
+  /** Asks the smallest thing there is, to hear whether the app may still work here. */
+  async knock(): Promise<void> {
+    await this.#client.lws.head(await this.#root())
+  }
+
+  /** Whether an address is in this storage. */
+  holds(address: string): boolean {
+    return URL.canParse(address) && new URL(address).href.startsWith(this.#within)
   }
 
   /** The folders of the persona that have a name, without the one that holds the synced calendars themselves. */
@@ -54,7 +71,7 @@ export class PersonaStorage {
 
   /** A synced calendar, or undefined when it was deleted. */
   async calendar(resource: string): Promise<SyncedCalendar | undefined> {
-    return unlessGone(async () => (await this.#calendars()).read(resource))
+    return this.#read(await this.#calendars(), resource)
   }
 
   async addCalendar(calendar: SyncedCalendarData): Promise<SyncedCalendar> {
@@ -75,22 +92,17 @@ export class PersonaStorage {
 
   /** Every event in a folder. Anything else in it is left out. */
   async events(folder: string): Promise<Entity<EventData>[]> {
-    return (await this.#events()).in(folder).list()
+    return this.#inside(folder, events => events.list())
   }
 
   async event(resource: string): Promise<EventData | undefined> {
-    return (await unlessGone(async () => (await this.#events()).read(resource)))?.data
+    return (await this.#read(await this.#events(), resource))?.data
   }
 
-  /** @param once names this write: sending it again, after an answer that was lost, does not add the event twice */
-  async addEvent(folder: string, event: EventData, once: string): Promise<string> {
-    const events = (await this.#events()).in(folder)
-    try {
-      return (await this.#patiently(() => events.create(event, { idempotencyKey: once }))).resource
-    }
-    catch (error) {
-      throw isGone(error) ? new FolderGone() : error
-    }
+  async addEvent(folder: string, event: EventData): Promise<string> {
+    // Trying again does not add it twice.
+    const idempotencyKey = randomUUID()
+    return this.#inside(folder, async events => (await this.#patiently(() => events.create(event, { idempotencyKey }))).resource)
   }
 
   /** Writes what a calendar says now, and answers false when the event is not there or belongs to another calendar. */
@@ -119,6 +131,27 @@ export class PersonaStorage {
     })
   }
 
+  async #inside<T>(folder: string, work: (events: Collection<EventData>) => Promise<T>): Promise<T> {
+    if (!this.holds(folder)) throw new FolderGone()
+    try {
+      return await work((await this.#events()).in(folder))
+    }
+    catch (error) {
+      throw isGone(error) ? new FolderGone() : error
+    }
+  }
+
+  async #read<T>(collection: Collection<T>, resource: string): Promise<Entity<T> | undefined> {
+    if (!this.holds(resource)) return undefined
+    try {
+      return await collection.read(resource)
+    }
+    catch (error) {
+      if (isGone(error)) return undefined
+      throw error
+    }
+  }
+
   async #root(): Promise<string> {
     return (await this.#events()).container
   }
@@ -138,6 +171,7 @@ export class PersonaStorage {
 
   /** Does something with the newest version of a document, and undefined when it is gone. */
   async #latest<T, R>(collection: Collection<T>, resource: string, work: (entity: Entity<T>) => Promise<R>): Promise<R | undefined> {
+    if (!this.holds(resource)) return undefined
     for (let tries = 1; ; tries++) {
       try {
         return await this.#patiently(async () => work(await collection.read(resource)))
@@ -167,16 +201,6 @@ export class PersonaStorage {
 /** Whether a document is not there. A refusal is a 404 too, and then it has a code. */
 function isGone(error: unknown): boolean {
   return error instanceof LwsError && (error.status === 404 || error.status === 410) && error.code === undefined
-}
-
-async function unlessGone<T>(work: () => Promise<T>): Promise<T | undefined> {
-  try {
-    return await work()
-  }
-  catch (error) {
-    if (isGone(error)) return undefined
-    throw error
-  }
 }
 
 /** An event as it is kept in Hypersona. */

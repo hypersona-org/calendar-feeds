@@ -18,6 +18,8 @@ export class FakeHypersona {
   /** The storages the app may work on by itself. */
   readonly allowed = new Set<string>()
   readonly live = new Set<string>()
+  /** What was asked of any other website, with whether a token came along. */
+  readonly elsewhere: { url: string, token: boolean }[] = []
   /** What is in the personas. */
   readonly storages: FakeStorages
   /** The tokens of services, each with the storage it is for. */
@@ -39,7 +41,11 @@ export class FakeHypersona {
 
   readonly fetch: typeof fetch = async (input, init) => {
     const request = new Request(input, init)
-    const { pathname } = new URL(request.url)
+    const { origin, pathname } = new URL(request.url)
+    if (origin !== this.base) {
+      this.elsewhere.push({ url: request.url, token: request.headers.has('Authorization') })
+      return refuse('invalid_token', 401)
+    }
     if (pathname === '/.well-known/oauth-authorization-server') return json(this.#metadata())
     if (!pathname.startsWith('/oauth/')) {
       const storage = this.#services.get(request.headers.get('Authorization')?.slice('Bearer '.length) ?? '')

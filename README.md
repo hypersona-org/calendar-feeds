@@ -36,7 +36,7 @@ The calendars' links and the events themselves are in the person's Hypersona onl
 3. It writes what changed, and remembers each event as soon as it is written. An update that is broken off goes on the next time, and no event is added twice.
 
 - Calendars are updated every hour, give or take five minutes. **Update now** works once a minute, and a person opens at most 60 links an hour and follows at most 20 calendars.
-- A website that fails is tried again after one hour, two hours, four, up to a day. The page asks for a new link when the link itself was wrong for a day, or when nothing came for two weeks. After two weeks it is no longer tried.
+- What fails is tried again after one hour, two hours, four, up to a day, whether it is the website or Hypersona. The page asks for a new link when the link itself was wrong for a day, or when nothing came for two weeks. After two weeks it is no longer tried.
 - Of each calendar the first 2,000 events count, from one year back.
 - An event that the person or another app took out of its synced calendar is left alone, and so are the people who were added to one.
 - Deleting the folder in Hypersona pauses its calendar. Resuming makes a new folder.
@@ -68,7 +68,7 @@ A line is one of these events with the name, the code and the status of an error
 | `connect.not_started` | Hypersona could not be asked to sign someone in. |
 | `connect.not_finished` | Someone came back from Hypersona and could not be signed in. |
 | `request.failed` | Anything else went wrong while answering. |
-| `update.failed` | An update could not be finished. It is tried again within about an hour. |
+| `update.failed` | An update could not be finished. It is tried again after one hour, two hours, four, up to a day. |
 
 ### How a link is opened
 

@@ -81,15 +81,17 @@ export class Hypersona {
   /**
    * What the app sends its requests about one storage with. Hypersona can end a token before its time, so a request that
    * is refused for its token is sent once more with a new one. When there is none to be had, that error says why.
+   * Only Hypersona ever gets a token, also when a document names another address.
    */
   access(storage: string): { auth: TokenSource, fetch: typeof fetch } {
+    const { origin } = new URL(this.#settings.hypersona)
     let session = this.service(storage)
     return {
       auth: { token: () => session.token(), fresh: () => session.fresh() },
       fetch: async (input, init) => {
         const answer = await this.#fetch(input, init)
-        if (answer.status !== 401) return answer
         const headers = new Headers(init?.headers)
+        if (answer.status !== 401 || !headers.has('Authorization') || new URL(input instanceof Request ? input.url : input).origin !== origin) return answer
         if (headers.get('Authorization') === `Bearer ${session.token()}`) session = this.service(storage)
         headers.set('Authorization', `Bearer ${await session.fresh()}`)
         return this.#fetch(input, { ...init, headers })

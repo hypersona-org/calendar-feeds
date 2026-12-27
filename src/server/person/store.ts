@@ -47,6 +47,11 @@ export class PersonStore {
     return this.#sql.exec('SELECT id, name, allowed FROM persona ORDER BY rowid').map(({ id, name, allowed }) => ({ id: id as string, name: name as string, connected: allowed === 1 }))
   }
 
+  /** The personas the app may work on, as far as it knows. */
+  allowed(): { id: string, storage: string }[] {
+    return this.#sql.exec('SELECT id, storage FROM persona WHERE allowed = 1') as { id: string, storage: string }[]
+  }
+
   /** The personas the app may work on, whose synced calendars were not looked for since they were connected. */
   fresh(): { id: string, storage: string }[] {
     return this.#sql.exec('SELECT id, storage FROM persona WHERE allowed = 1 AND looked = 0') as { id: string, storage: string }[]
@@ -61,9 +66,14 @@ export class PersonStore {
     this.#sql.exec('UPDATE persona SET allowed = 0, lost = coalesce(lost, ?), asked = ? WHERE id = ?', now, now, id)
   }
 
-  /** Hypersona said just now that the app may work on a persona. */
+  /** Hypersona said just now that the app may come in. Whether it may do all its work there shows in the next update. */
   found(id: string, now: number): void {
-    this.#sql.exec('UPDATE persona SET allowed = 1, lost = NULL, asked = ? WHERE id = ?', now, id)
+    this.#sql.exec('UPDATE persona SET allowed = 1, asked = ? WHERE id = ?', now, id)
+  }
+
+  /** The app did its work on a persona, so nothing is missing. */
+  works(id: string): void {
+    this.#sql.exec('UPDATE persona SET lost = NULL WHERE id = ? AND allowed = 1', id)
   }
 
   /** Hypersona was asked, and did not say. */

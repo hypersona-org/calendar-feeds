@@ -49,13 +49,19 @@ export function needsLink({ problem, failing }: Pick<Row, 'problem' | 'failing'>
   return now - failing >= (WRONG_LINK.has(problem) ? DAY : PATIENCE)
 }
 
-export interface Surroundings { store: CalendarStore, internet: Internet, now: () => number }
+export interface Surroundings {
+  store: CalendarStore
+  internet: Internet
+  now: () => number
+  /** Whether the person wants something else by now. Then nothing more is written, and the next update goes on. */
+  stopped: () => boolean
+}
 
 /** One update of one calendar, whose link is in `synced`. */
-export async function update(row: Row, synced: SyncedCalendar, storage: PersonaStorage, { store, internet, now }: Surroundings): Promise<void> {
+export async function update(row: Row, synced: SyncedCalendar, storage: PersonaStorage, { store, internet, now, stopped }: Surroundings): Promise<void> {
   const { id, timeZone } = row
-  const read = await readLink(synced.data.link, { internet, now: now(), timeZone, version: row.version })
-  if (!store.get(id)) return
+  const read = await readLink(synced.data.link, { internet, now: now(), timeZone, version: row.settled ? row.version : undefined })
+  if (stopped()) return
   if (read !== 'unchanged' && 'problem' in read) return failed(row, read.problem, store, now())
   const told = { added: 0, changed: 0, removed: 0 }
   let version = row.version
@@ -67,36 +73,38 @@ export async function update(row: Row, synced: SyncedCalendar, storage: PersonaS
     if (!row.settled) await settle(row, events, storage, store)
     const plan = planUpdate(store.events(id), { ...reading, events, unreadableNames }, new Date(now()), row.doubtful === undefined ? undefined : new Date(row.doubtful))
     for (const { from, to } of plan.rename) store.rename(id, from, to)
-    await write(row, plan, storage, store, told)
+    await write(row, plan, storage, store, told, stopped)
+    if (stopped()) return
     // A calendar that is not believed yet is read whole again.
     version = plan.doubtful ? undefined : read.version
     if (plan.doubtful) doubtful = row.doubtful ?? now()
   }
   store.tell(id, now(), told)
-  store.change(id, { version, doubtful, updated: now(), problem: undefined, failing: undefined, failures: 0, run: undefined, due: soon(now()) })
+  store.change(id, { version, doubtful, updated: now(), problem: undefined, failing: undefined, failures: 0, settled: true, due: soon(now()) })
 }
 
-async function write(row: Row, plan: ReturnType<typeof planUpdate>, storage: PersonaStorage, store: CalendarStore, told: { added: number, changed: number, removed: number }): Promise<void> {
+async function write(row: Row, plan: ReturnType<typeof planUpdate>, storage: PersonaStorage, store: CalendarStore, told: { added: number, changed: number, removed: number }, stopped: () => boolean): Promise<void> {
   const { id, resource, folder } = row
   const kept = new Map(store.events(id).map(event => [event.key, event]))
-  const run = store.run(id)
+  // An event can be written while its answer gets lost. Should this be broken off, the next update looks for those.
+  if (plan.add.length + plan.change.length > 0) store.change(id, { settled: false })
   const put = (event: CalendarEvent, at: string) => store.put(id, remembered(id, event, at))
-  const add = async (event: CalendarEvent) => put(event, await storage.addEvent(folder, dataOf(event, resource), `${run}-${event.key}`))
+  const add = async (event: CalendarEvent) => put(event, await storage.addEvent(folder, dataOf(event, resource)))
 
   await parallel(plan.add, async (event) => {
-    if (!store.get(id)) return
+    if (stopped()) return
     await add(event)
     told.added++
   })
   await parallel(plan.change, async (event) => {
-    if (!store.get(id)) return
+    if (stopped()) return
     const at = kept.get(event.key)!.resource
     if (await storage.changeEvent(at, dataOf(event, resource))) put(event, at)
     else await add(event)
     told.changed++
   })
   await parallel(plan.remove, async (key) => {
-    if (!store.get(id)) return
+    if (stopped()) return
     await storage.removeEvent(kept.get(key)!.resource, resource)
     store.forget(id, key)
     told.removed++
@@ -104,20 +112,28 @@ async function write(row: Row, plan: ReturnType<typeof planUpdate>, storage: Per
 }
 
 /**
- * Looks at what a folder already held before its calendar's first update, so that a calendar that is followed again does
- * not add everything twice. The events that name this calendar are its own. One that names a calendar that was removed
- * is taken over when this calendar tells about it too; any other stays as the person left it.
+ * Looks at what a folder already holds, before a calendar's first update and after one that was broken off, so that
+ * nothing is added twice. What is remembered already stays as it is remembered. The events that name this calendar are
+ * its own. One that names a calendar that was removed is taken over when this calendar tells about it too; any other
+ * stays as the person left it.
  */
 async function settle(row: Row, events: CalendarEvent[], storage: PersonaStorage, store: CalendarStore): Promise<void> {
   const told = new Set(events.map(({ key }) => key))
   const others = new Map<string, Promise<boolean>>()
+  // An address outside this storage names no calendar that was here.
   const isGone = (calendar: string) => {
+    if (!storage.holds(calendar)) return false
     if (!others.has(calendar)) others.set(calendar, storage.calendar(calendar).then(found => found === undefined))
     return others.get(calendar)!
   }
-  for (const { resource, data } of await storage.events(row.folder)) {
+  const held = await storage.events(row.folder)
+  const there = new Set(held.map(({ resource }) => resource))
+  const kept = store.events(row.id).filter(({ resource }) => there.has(resource))
+  const known = new Set(kept.flatMap(({ key, resource }) => [key, resource]))
+  for (const { resource, data } of held) {
     const read = eventOf(data)
     const event = { ...read, key: hidden(row.id, read.key) }
+    if (known.has(resource) || known.has(event.key)) continue
     if (data.calendar !== row.resource) {
       if (data.calendar === undefined || !told.has(event.key) || !await isGone(data.calendar)) continue
       await storage.takeEvent(resource, row.resource)
@@ -134,9 +150,14 @@ function failed(row: Row, problem: LinkProblem, store: CalendarStore, now: numbe
     problem,
     failing,
     failures: row.failures + 1,
-    // A website that has a problem is not asked every hour. After two weeks the person has to give a new link.
-    due: now - failing >= PATIENCE ? undefined : now + Math.min(HOUR * 2 ** row.failures, DAY),
+    // After two weeks the person has to give a new link.
+    due: now - failing >= PATIENCE ? undefined : later(now, row.failures),
   })
+}
+
+/** When to try again what failed so many times before: after an hour, two hours, four, up to a day. */
+export function later(now: number, failures: number): number {
+  return now + Math.min(HOUR * 2 ** failures, DAY)
 }
 
 /** An hour from now, give or take, so that calendars added together are not read together for ever. */

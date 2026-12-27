@@ -17,7 +17,7 @@ export class FakeStorages {
   /** Asked before each request to a storage: an answer it gives comes in place of the real one. */
   before: ((request: Request) => Response | undefined) | undefined
   /** The answers to writes that carry a key, so that the same write is done once. */
-  readonly #once = new Map<string, string>()
+  readonly #once = new Map<string, { id: string, text: string }>()
   readonly #base: string
 
   constructor(base: string) {
@@ -26,7 +26,7 @@ export class FakeStorages {
 
   /** The data of every document of a kind in a storage. */
   all<T = EventData>(storage: string, kind: { iri: string } = EVENT): (T & { '@id': string })[] {
-    return [...this.items].filter(([id, item]) => item.kind === kind.iri && id.startsWith(rootOf(storage)))
+    return [...this.items].filter(([id, item]) => item.kind === kind.iri && id.startsWith(within(storage)))
       .map(([id, item]) => ({ ...JSON.parse(item.text) as T, '@id': id }))
   }
 
@@ -36,11 +36,11 @@ export class FakeStorages {
 
   /** The folders for events. */
   folders(storage: string): { id: string, title: string | undefined }[] {
-    return [...this.items].filter(([id, item]) => item.kind === undefined && item.title !== 'Synced calendars' && id.startsWith(rootOf(storage))).map(([id, { title }]) => ({ id, title }))
+    return [...this.items].filter(([id, item]) => item.kind === undefined && item.title !== 'Synced calendars' && id.startsWith(within(storage))).map(([id, { title }]) => ({ id, title }))
   }
 
   folder(storage: string, title: string): string {
-    const id = `${rootOf(storage)}${crypto.randomUUID()}/`
+    const id = `${within(storage)}${crypto.randomUUID()}`
     this.items.set(id, { container: rootOf(storage), text: '', title, version: 1 })
     return id
   }
@@ -69,13 +69,14 @@ export class FakeStorages {
     // A persona that is not the token's own is not there.
     if (id !== storage && !id.startsWith(storage.replace(/storage$/u, ''))) return gone()
     const root = rootOf(storage)
-    if (id === storage) return json({ service: [{ type: 'StorageRoot', serviceEndpoint: root }, { type: 'TypeSearchService', serviceEndpoint: `${root}search` }] })
-    if (id === `${root}search`) {
+    if (id === storage) return json({ service: [{ type: 'StorageRoot', serviceEndpoint: root }, { type: 'TypeSearchService', serviceEndpoint: `${storage}/search` }] })
+    if (id === `${storage}/search`) {
       const wanted = (await request.json<Record<string, string[]>>())[CONFORMS_TO]![0]!
-      return this.#list(([found, item]) => found.startsWith(root) && item.kind === wanted.replace(/@1#/u, '@1.2.0#'))
+      return this.#list(([found, item]) => found.startsWith(within(storage)) && item.kind === wanted.replace(/@1#/u, '@1.2.0#'))
     }
     if (id.endsWith('.meta')) return this.#meta(id, request)
-    if (request.method === 'POST') return this.#post(id, root, request)
+    if (request.method === 'POST') return this.#post(id, storage, request)
+    if (id === root && request.method === 'HEAD') return new Response(null, { headers: { ...JSON_LD, Link: `<${id}.meta>; rel="describedby"` } })
     if (id === root) return this.#list(([, { container }]) => container === root)
     const item = this.items.get(id)
     if (!item) return gone()
@@ -105,23 +106,31 @@ export class FakeStorages {
     return new Response(text, { headers: { 'Content-Type': 'text/turtle', 'ETag': '"m"' } })
   }
 
-  async #post(container: string, root: string, request: Request): Promise<Response> {
-    if (container !== root && !this.items.has(container)) return gone()
+  async #post(container: string, storage: string, request: Request): Promise<Response> {
+    if (container !== rootOf(storage) && !this.items.has(container)) return gone()
     const key = request.headers.get('Idempotency-Key')
     const known = key === null ? undefined : this.#once.get(key)
     const kind = KINDS.find(({ iri }) => request.headers.get('Link')?.includes(`<${iri}>`))
-    const id = known ?? `${root}${crypto.randomUUID()}${kind ? '' : '/'}`
+    const text = await request.text()
+    if (known && known.text !== text) return json({ title: 'Another request had this key' }, 422)
+    const id = known?.id ?? `${within(storage)}${crypto.randomUUID()}`
     if (known === undefined) {
-      this.items.set(id, { container, ...(kind ? { kind: kind.iri } : {}), text: await request.text(), version: 1 })
+      this.items.set(id, { container, ...(kind ? { kind: kind.iri } : {}), text, version: 1 })
       this.writes.push(`POST ${id}`)
-      if (key !== null) this.#once.set(key, id)
+      if (key !== null) this.#once.set(key, { id, text })
     }
     return new Response(null, { status: 201, headers: { Location: id, ETag: '"1"' } })
   }
 }
 
-function rootOf(storage: string): string {
+/** As in Hypersona, every document and folder is right under this address. Which folder one is in doesn't show in it. */
+function within(storage: string): string {
   return storage.replace(/storage$/u, 'r/')
+}
+
+/** The folder that holds all others. */
+function rootOf(storage: string): string {
+  return `${within(storage)}top`
 }
 
 function contextOf({ name, targetClass, properties }: typeof KINDS[number]) {

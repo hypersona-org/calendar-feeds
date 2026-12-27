@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Hypersona } from '../../src/server/auth/hypersona.ts'
 import { HOLIDAYS_LINK } from '../../src/shared/api.ts'
 import type { Browser } from '../browser.ts'
-import { DAY, file, HOUR, NOOR, NOOR_AT_WORK, Page, SAM, World } from '../world.ts'
+import { DAY, file, HOUR, NOOR, NOOR_AT_WORK, Page, SAM, settings, World } from '../world.ts'
 
 const LINK = 'https://club.example.org/agenda.ics?key=secret-key'
 const NEXT = ['match 2027-01-12T19:00', 'dinner 2027-01-15T18:30', 'camp 2027-02-20']
@@ -241,7 +242,97 @@ describe('while the person is away', () => {
   })
 })
 
+describe('the limits', () => {
+  it('count a calendar that is resumed, which is then updated within the hour', async () => {
+    const id = await page.add(LINK)
+    world.opened.length = 0
+    for (let count = 0; count < 100; count++) expect((await page.ask('PATCH', `/calendars/${id}`, { following: true })).status).toBe(204)
+    expect(world.opened.length).toBeLessThan(60)
+    world.opened.length = 0
+    await world.pass(1.2 * HOUR)
+    expect(world.opened).toHaveLength(1)
+  })
+
+  it('count calendars that are added at the same moment', async () => {
+    const { storages } = world.hypersona
+    const answer = storages.answer.bind(storages)
+    const [persona] = (await page.home()).personas
+    storages.answer = async (...given) => {
+      await new Promise(resolve => setTimeout(resolve, 2))
+      return answer(...given)
+    }
+    const more = { link: HOLIDAYS_LINK, name: 'Club', persona: persona!.id, folder: { name: 'Club' }, colour: 'blue', timeZone: 'Europe/Brussels' }
+    const said = await Promise.all(Array.from({ length: 30 }, () => page.ask('POST', '/calendars', more)))
+    expect(said.filter(({ status }) => status === 200)).toHaveLength(20)
+    expect(storages.calendars(family)).toHaveLength(20)
+  }, 60_000)
+
+  it('hold when a persona is connected again and again', async () => {
+    await page.add(LINK)
+    world.opened.length = 0
+    for (let count = 0; count < 5; count++) {
+      await world.connected(NOOR)
+      await page.home()
+      await world.pass(1_000)
+    }
+    expect(world.opened).toEqual([])
+  })
+})
+
 describe('what the person changes', () => {
+  it.each(['keep', 'delete'] as const)('stops at once while an update is under way, and can %s the events', async (events) => {
+    const { storages } = world.hypersona
+    const answer = storages.answer.bind(storages)
+    storages.answer = async (...given) => {
+      await new Promise(resolve => setTimeout(resolve, 5))
+      return answer(...given)
+    }
+    const id = await page.add(LINK)
+    world.web.set(LINK, file(...NEXT, ...Array.from({ length: 100 }, (_, index) => `e${index} 2027-03-01T10:00`)))
+    world.now = new Date(world.now.getTime() + 2 * HOUR)
+    const update = page.ask('POST', `/calendars/${id}/update`)
+    await vi.waitFor(() => expect(names().length).toBeGreaterThan(5))
+    expect((await page.ask('DELETE', `/calendars/${id}?events=${events}`)).status).toBe(204)
+    await update
+    expect(storages.calendars(family)).toEqual([])
+    expect(names().length).toBeLessThan(50)
+    if (events === 'delete') expect(names()).toEqual([])
+  })
+
+  it('replaces the link while an update is under way', async () => {
+    const { storages } = world.hypersona
+    const answer = storages.answer.bind(storages)
+    storages.answer = async (...given) => {
+      await new Promise(resolve => setTimeout(resolve, 5))
+      return answer(...given)
+    }
+    const id = await page.add(LINK)
+    world.web.set(LINK, file(...Array.from({ length: 100 }, (_, index) => `e${index} 2027-03-01T10:00`)))
+    world.web.set('https://new.example.org/a.ics', file('other 2027-02-01T10:00'))
+    world.now = new Date(world.now.getTime() + 2 * HOUR)
+    const update = page.ask('POST', `/calendars/${id}/update`)
+    await vi.waitFor(() => expect(names().length).toBeGreaterThan(5))
+    await page.ask('PUT', `/calendars/${id}/link`, { link: 'https://new.example.org/a.ics' })
+    await update
+    expect(storages.writes.filter(write => write.startsWith('POST')).length).toBeLessThan(80)
+    expect(names()).toEqual(['other'])
+  })
+
+  it('deletes also the events whose answer was lost', async () => {
+    const { storages } = world.hypersona
+    const answer = storages.answer.bind(storages)
+    storages.answer = async (request, storage) => {
+      const said = await answer(request, storage)
+      if (request.headers.has('Idempotency-Key') && !request.url.endsWith('/r/top')) throw new TypeError('No connection')
+      return said
+    }
+    const id = await page.add(LINK)
+    storages.answer = answer
+    expect(names()).not.toEqual([])
+    await page.ask('DELETE', `/calendars/${id}?events=delete`)
+    expect(names()).toEqual([])
+  })
+
   it('pauses and resumes', async () => {
     const id = await page.add(LINK)
     expect((await page.ask('PATCH', `/calendars/${id}`, { following: false })).status).toBe(204)
@@ -334,7 +425,203 @@ describe('what the person changes', () => {
   })
 })
 
+describe('what other apps write', () => {
+  const ELSEWHERE = 'https://elsewhere.example'
+
+  it('never leads to a request outside the storage, for a calendar that an event names', async () => {
+    const { storages } = world.hypersona
+    await page.add(LINK)
+    const [folder] = storages.folders(family)
+    const named = [`${ELSEWHERE}/calendar`, 'https://hypersona.test/p/someone/r/calendar', `${family.replace(/storage$/u, 'r/')}../../someone/r/calendar`]
+    storages.all(family).forEach((event, index) => storages.change(event['@id'], { calendar: named[index] }))
+    const asked: string[] = []
+    storages.before = ({ url }) => void asked.push(url)
+    await page.add(LINK, { folder: { id: folder!.id } })
+    expect(asked.filter(url => url.includes('someone'))).toEqual([])
+    expect(world.hypersona.elsewhere).toEqual([])
+    // They belong to something this app does not know, so they stay as they are.
+    expect(storages.all(family).map(({ calendar }) => calendar)).toEqual(expect.arrayContaining(named))
+  })
+
+  it('never leads to a request outside the storage, for the folder of a synced calendar', async () => {
+    const { storages } = world.hypersona
+    await page.add(LINK)
+    storages.change(storages.calendars(family)[0]!['@id'], { folder: `${ELSEWHERE}/folder/` })
+    world.web.set(LINK, file(...NEXT, 'party 2027-01-30T20:00'))
+    await world.pass(1.2 * HOUR)
+    expect((await page.home()).calendars[0]).toMatchObject({ state: 'paused' })
+    // Also not when the app finds the calendar for the first time.
+    await page.ask('DELETE', '/me')
+    page = new Page(world, await world.connected(NOOR))
+    storages.change(storages.calendars(family)[0]!['@id'], { paused: false })
+    expect((await page.home()).calendars).toHaveLength(1)
+    await world.pass(1.2 * HOUR)
+    expect(world.hypersona.elsewhere).toEqual([])
+    expect(names()).toHaveLength(3)
+  })
+
+  it('never gives a token to anyone but Hypersona', async () => {
+    const { fetch, auth } = new Hypersona(settings, world.hypersona.fetch, () => world.now).access(family)
+    await auth.fresh!()
+    const headers = { Authorization: 'Bearer old' }
+    expect((await fetch(`${ELSEWHERE}/a`, { headers })).status).toBe(401)
+    expect((await fetch(`${ELSEWHERE}/b`)).status).toBe(401)
+    expect(world.hypersona.elsewhere.map(({ url }) => url)).toEqual([`${ELSEWHERE}/a`, `${ELSEWHERE}/b`])
+    expect((await fetch(family, { headers })).status).toBe(200)
+  })
+
+  it('shows the website of a link that another app changed', async () => {
+    const { storages } = world.hypersona
+    await page.add(LINK)
+    world.web.set('https://other.example.org/b.ics', file(...NEXT))
+    storages.change(storages.calendars(family)[0]!['@id'], { link: 'https://other.example.org/b.ics' })
+    await world.pass(1.2 * HOUR)
+    expect((await page.home()).calendars[0]).toMatchObject({ site: 'other.example.org' })
+  })
+})
+
+describe('while Hypersona does not answer', () => {
+  it.each([503, 429, 'nothing'] as const)('still shows the calendars (%s)', async (status) => {
+    const id = await page.add(LINK)
+    world.hypersona.storages.before = () => {
+      if (status === 'nothing') throw new TypeError('No connection')
+      return new Response(null, { status })
+    }
+    expect(await page.home()).toMatchObject({ personas: [{ connected: true }], calendars: [{ id, name: 'Club', folder: 'Club', site: 'club.example.org', state: 'following', coming: [] }] })
+    expect((await page.ask('GET', `/calendars/${id}`)).status).toBe(200)
+    world.hypersona.storages.before = undefined
+    expect((await page.home()).calendars[0]!.coming).toHaveLength(2)
+  })
+
+  it('leaves out only the event that can’t be read', async () => {
+    await page.add(LINK)
+    const dinner = world.hypersona.storages.all(family).find(({ summary }) => summary === 'dinner')!['@id']
+    world.hypersona.storages.before = ({ url }) => url === dinner ? new Response(null, { status: 503 }) : undefined
+    expect((await page.home()).calendars[0]!.coming.map(({ title }) => title)).toEqual(['match'])
+  })
+
+  it('says so to someone who has nothing here yet', async () => {
+    world.hypersona.storages.before = () => new Response(null, { status: 503 })
+    expect((await page.ask('GET', '/home')).status).toBe(500)
+  })
+
+  it('adds an event once when an answer was lost, also when the calendar says something else by then', async () => {
+    const { storages } = world.hypersona
+    const answer = storages.answer.bind(storages)
+    let lose = true
+    storages.answer = async (request, storage) => {
+      const said = await answer(request, storage)
+      if (!lose || !request.headers.has('Idempotency-Key') || request.url.endsWith('/r/top')) return said
+      lose = false
+      throw new TypeError('No connection')
+    }
+    const said = (hour: number) => file(...NEXT.map(event => `${event} DESCRIPTION:Updated-${hour}`))
+    world.web.set(LINK, said(0))
+    const id = await page.add(LINK)
+    expect(lose).toBe(false)
+    world.web.set(LINK, said(1))
+    await world.pass(1.2 * HOUR)
+    expect(storages.all(family).map(({ summary, description }) => `${summary} ${description}`).sort()).toEqual(['camp Updated-1', 'dinner Updated-1', 'match Updated-1'])
+    expect(await page.details(id)).toMatchObject({ events: 3 })
+  })
+
+  it('looks for lost events also when the website says that nothing changed', async () => {
+    const { storages } = world.hypersona
+    const answer = storages.answer.bind(storages)
+    const id = await page.add(LINK)
+    const tagged = (...events: string[]) => (options: RequestInit) => new Headers(options.headers).get('If-None-Match') === `"${events.length}"`
+      ? new Response(null, { status: 304 })
+      : new Response(file(...events), { headers: { ETag: `"${events.length}"` } })
+    world.web.set(LINK, tagged(...NEXT))
+    await world.pass(1.2 * HOUR)
+    storages.answer = async (request, storage) => {
+      const said = await answer(request, storage)
+      if (request.headers.has('Idempotency-Key')) throw new TypeError('No connection')
+      return said
+    }
+    world.web.set(LINK, tagged(...NEXT, 'party 2027-01-30T20:00'))
+    await world.pass(1.2 * HOUR)
+    expect(names()).toContain('party')
+    storages.answer = answer
+    world.web.set(LINK, tagged(...NEXT))
+    await world.pass(1.2 * HOUR)
+    expect(names()).toEqual(['camp', 'dinner', 'match'])
+    expect(await page.details(id)).toMatchObject({ events: 3 })
+  })
+
+  it('leaves what the person changed alone when it looks for lost events', async () => {
+    const { storages } = world.hypersona
+    await page.add(LINK)
+    storages.change(storages.all(family).find(({ summary }) => summary === 'match')!['@id'], { summary: 'Our match' })
+    world.web.set(LINK, file(...NEXT, 'party 2027-01-30T20:00'))
+    storages.before = ({ headers }) => headers.has('Idempotency-Key') ? new Response(null, { status: 500 }) : undefined
+    await world.pass(1.2 * HOUR)
+    storages.before = undefined
+    await world.pass(2.2 * HOUR)
+    expect(names()).toEqual(['Our match', 'camp', 'dinner', 'party'])
+  })
+
+  it('tries less and less often to write what Hypersona does not take', async () => {
+    await page.add(LINK)
+    world.web.set(LINK, file(...NEXT, 'party 2027-01-30T20:00'))
+    world.hypersona.storages.before = ({ headers }) => headers.has('Idempotency-Key') ? new Response(null, { status: 507 }) : undefined
+    world.opened.length = 0
+    await world.pass(3 * DAY)
+    expect(world.opened.length).toBeLessThan(9)
+    world.hypersona.storages.before = undefined
+    await world.pass(DAY)
+    expect(names()).toContain('party')
+    // Every hour again, give or take five minutes.
+    world.opened.length = 0
+    await world.pass(10 * HOUR)
+    expect(world.opened.length).toBeGreaterThanOrEqual(9)
+    expect(world.opened.length).toBeLessThanOrEqual(11)
+  })
+})
+
 describe('the person’s permission', () => {
+  it('shows that it was taken back, also when nothing else has to be asked', async () => {
+    const taken = async () => {
+      world.hypersona.allowed.delete(family)
+      return page.home()
+    }
+    expect(await taken()).toMatchObject({ personas: [{ connected: false }] })
+    await world.connected(NOOR)
+    const id = await page.add(LINK)
+    expect((await page.home()).calendars[0]!.coming).toHaveLength(2)
+    const home = await taken()
+    expect(home).toMatchObject({ personas: [{ connected: false }], calendars: [{ state: 'waiting', coming: [] }] })
+    expect(home.calendars[0]).not.toHaveProperty('next')
+    await world.connected(NOOR)
+    await page.home()
+    world.hypersona.allowed.delete(family)
+    expect(await page.details(id)).toMatchObject({ state: 'waiting', coming: [] })
+  })
+
+  it('does not say that a calendar was removed where it can’t be', async () => {
+    const id = await page.add(LINK)
+    world.hypersona.allowed.delete(family)
+    // The first time the app finds out while removing, the second time it knows.
+    for (let count = 0; count < 2; count++) expect((await page.ask('DELETE', `/calendars/${id}?events=delete`)).status).toBe(404)
+    expect((await page.home()).calendars).toMatchObject([{ id, state: 'waiting' }])
+    await world.connected(NOOR)
+    await page.home()
+    expect((await page.ask('DELETE', `/calendars/${id}?events=delete`)).status).toBe(204)
+    expect(world.hypersona.storages.calendars(family)).toEqual([])
+    expect(names()).toEqual([])
+  })
+
+  it('removes a persona after three months in which only a part of the permission was left', async () => {
+    await page.add(LINK)
+    world.hypersona.storages.before = ({ headers }) => headers.has('Idempotency-Key') ? Response.json({ code: 'consent_required' }, { status: 403 }) : undefined
+    world.web.set(LINK, file(...NEXT, 'party 2027-06-10T10:00'))
+    await world.pass(80 * DAY)
+    const count = () => [...world.inside.values()][0]!.sql.exec('SELECT * FROM persona').length
+    expect(count()).toBe(1)
+    await world.pass(15 * DAY)
+    expect(count()).toBe(0)
+  })
+
   it('waits when a persona takes it back, and goes on once it is given again', async () => {
     await page.add(LINK)
     world.hypersona.allowed.delete(family)

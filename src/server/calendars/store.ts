@@ -29,7 +29,7 @@ export interface Row {
   timeZone: string
   /** What was read last, when the next update may ask only for what changed since. */
   version: Version | undefined
-  /** Whether the events its folder already held were looked at. */
+  /** Whether every event of this calendar in its folder is remembered. If not, the next update looks there first. */
   settled: boolean
   updated: number | undefined
   problem: LinkProblem | undefined
@@ -61,9 +61,9 @@ const HISTORY = 10
 
 const UNSURE = '(allowed = 0 OR NOT EXISTS (SELECT 1 FROM calendar WHERE persona = persona.id AND due IS NOT NULL))'
 
-const COLUMNS = { name: 'name', folder: 'folder', folderName: 'folder_name', colour: 'colour', source: 'source', site: 'site', paused: 'paused', settled: 'settled', updated: 'updated', problem: 'problem', failing: 'failing', failures: 'failures', doubtful: 'doubtful', removing: 'removing', due: 'due', run: 'run' } as const
+const COLUMNS = { name: 'name', folder: 'folder', folderName: 'folder_name', colour: 'colour', source: 'source', site: 'site', paused: 'paused', settled: 'settled', updated: 'updated', problem: 'problem', failing: 'failing', failures: 'failures', doubtful: 'doubtful', removing: 'removing', due: 'due' } as const
 
-type Change = Partial<Pick<Row, Exclude<keyof typeof COLUMNS, 'due' | 'run'>> & { due: number | undefined, run: string | undefined, version: Version | undefined }>
+type Change = Partial<Pick<Row, Exclude<keyof typeof COLUMNS, 'due'>> & { due: number | undefined, version: Version | undefined }>
 
 export class CalendarStore {
   readonly #sql: Sql
@@ -91,8 +91,7 @@ export class CalendarStore {
       failures INTEGER NOT NULL DEFAULT 0,
       doubtful INTEGER,
       removing TEXT,
-      due INTEGER,
-      run TEXT
+      due INTEGER
     ) STRICT`)
     sql.exec(`CREATE TABLE IF NOT EXISTS event (
       calendar TEXT NOT NULL REFERENCES calendar (id) ON DELETE CASCADE,
@@ -173,18 +172,15 @@ export class CalendarStore {
     return (row?.at ?? undefined) as number | undefined
   }
 
-  /** Whatever waited for this persona is to be done now. */
-  wake(persona: string, now: number): void {
-    this.#sql.exec('UPDATE calendar SET due = ? WHERE persona = ? AND due IS NOT NULL', now, persona)
-  }
-
-  /** The name of an update that is under way. One that was broken off goes on under the same name. */
-  run(id: string): string {
-    const run = this.#sql.exec('SELECT run FROM calendar WHERE id = ?', id)[0]?.run as string | null | undefined
-    if (run) return run
-    const fresh = randomUUID()
-    this.change(id, { run: fresh })
-    return fresh
+  /**
+   * Whatever waited for this persona is to be done now, and a calendar that was just updated an hour after that. Answers
+   * whether there is anything to do.
+   */
+  wake(persona: string, now: number): boolean {
+    return this.#sql.exec(
+      `UPDATE calendar SET due = max(?, coalesce((SELECT max(at) FROM history WHERE calendar = calendar.id), 0) + 60 * 60000)
+       WHERE persona = ? AND due IS NOT NULL RETURNING id`, now, persona,
+    ).length > 0
   }
 
   /** Counts one more opening of a link, and answers false when there were too many in the last hour. */
