@@ -15,6 +15,6 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src/server", "src/worker", "test", "*.config.ts"],
-  "exclude": ["test/web"]
+  "include": ["src/shared", "src/server", "src/worker", "test", "*.config.ts"],
+  "exclude": ["test/browser"]
 }

@@ -6,8 +6,9 @@ Guidance for coding agents (Claude Code reads it through `CLAUDE.md`) and for pe
 
 ```bash
 npm ci
-npm test         # typecheck, lint, build and unit tests with coverage
+npm test         # typecheck, lint, build, unit tests with coverage and the browser tests
 npm run unit     # the unit tests only
+npm run browser  # the browser tests only, after npm run build; CHROMIUM_PATH points at a Chromium you already have
 npm run dev      # the Worker on http://localhost:8787
 ```
 
@@ -19,6 +20,7 @@ npm run dev      # the Worker on http://localhost:8787
 - **A calendar file is never trusted.** It is read as text with fixed limits, and nothing in it is run or shown as HTML.
 - **A calendar may one day be written to as well.** No name and no stored field may say that events only come in.
 - **Do not weaken the page's protections to make something work.** The Content-Security-Policy in `src/server/app.ts` grows by the one source a feature needs, with a test.
+- **The screens follow drawings that the owner approved.** A change to what a person sees starts with a new drawing.
 
 ## Rules
 

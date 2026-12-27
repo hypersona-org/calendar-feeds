@@ -1,0 +1,65 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/bricolage-grotesque/standard.css';
+@import '@fontsource-variable/figtree/index.css';
+@import '@fontsource-variable/ibm-plex-sans/index.css';
+
+@theme {
+  --font-head: 'Bricolage Grotesque Variable', sans-serif;
+  --font-text: 'Figtree Variable', sans-serif;
+  --font-hypersona: 'IBM Plex Sans Variable', sans-serif;
+  --color-ink: #0c2340;
+  --color-muted: #52677f;
+  --color-line: #d9e4ee;
+  --color-sky: #dcedfa;
+  --color-soft: #f0f6fb;
+  --color-bad: #b3261e;
+  --color-go: #1f55d8;
+  --breakpoint-sm: 601px;
+}
+
+/* A calendar's colour: strong for bars and dots, soft behind words, dark for words. */
+.blue { --c: #2f6bff; --t: #dde7ff; --d: #173a97; --bar: #2c68fd; }
+.orange { --c: #f4752a; --t: #ffe4d1; --d: #863500; --bar: #c84f0b; }
+.pink { --c: #e2467f; --t: #ffdfe9; --d: #8d1546; --bar: #d02f6b; }
+.green { --c: #12a876; --t: #d0f4e4; --d: #065a3e; --bar: #0b8259; }
+.sun { --c: #f3b711; --t: #ffeeb5; --d: #674800; --bar: #8a6100; }
+.grey { --c: #93a3b3; --t: #e8eef3; --d: #4d6074; --bar: #4d6074; }
+
+@layer base {
+  body { @apply min-h-screen font-text text-base text-ink antialiased; line-height: 1.45; overflow-wrap: break-word; background: linear-gradient(#dcedfa, #f3f9fd 420px, #fbfdff 900px); }
+  h1, h2, h3, b { overflow-wrap: anywhere; }
+  h1, h2, h3 { @apply font-head font-bold; letter-spacing: -.025em; line-height: 1.08; }
+  h1 { font-size: 35px; @variant sm { font-size: 44px; } }
+  h2 { font-size: 27px; }
+  h3 { font-size: 20px; letter-spacing: -.015em; }
+  button, summary, label { cursor: pointer; }
+  button { text-align: left; }
+  svg { width: 18px; height: 18px; flex: none; }
+  a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid #2f6bff; outline-offset: 2px; }
+}
+
+@layer components {
+  .card { @apply bg-white; border-radius: 26px; box-shadow: 0 1px 2px rgb(12 35 64 / .06), 0 14px 40px rgb(12 35 64 / .07); }
+  .number { @apply font-head font-bold; letter-spacing: -.025em; line-height: 1.08; }
+  .label { @apply text-[15px] font-[650]; padding: 18px 0 8px; @variant sm { padding: 22px 0 9px; } }
+
+  .btn { @apply inline-flex h-[46px] max-w-full items-center justify-center gap-[9px] rounded-full px-5 font-[650] whitespace-nowrap; }
+  .btn:disabled { @apply cursor-default opacity-60; }
+  .btn-main { @apply bg-ink text-white; }
+  .btn-quiet { @apply bg-white; box-shadow: inset 0 0 0 1.5px var(--color-line); }
+  .btn-delete { @apply bg-bad text-white; }
+
+  .tinted { background: var(--t); color: var(--d); }
+  .event { @apply rounded-xl text-sm font-[650]; background: var(--t); color: var(--d); padding: 8px 10px; line-height: 1.25; overflow-wrap: anywhere; }
+  .event time { @apply block text-[13px] font-medium; margin-bottom: 1px; }
+  .bar { @apply truncate rounded-xl text-sm font-[650] text-white; background: var(--bar); padding: 7px 14px; }
+
+  .choice { @apply flex cursor-pointer items-center gap-2.5 font-[650]; border-radius: 17px; padding: 13px 14px; box-shadow: inset 0 0 0 1.5px var(--color-line); }
+  .choice:has(:checked) { @apply bg-soft; box-shadow: inset 0 0 0 2.5px var(--color-ink); }
+  .choice:has(:focus-visible) { outline: 3px solid #2f6bff; outline-offset: 2px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] { animation: rise .22s ease-out; }
+  @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+}
