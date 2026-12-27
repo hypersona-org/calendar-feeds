@@ -2,8 +2,8 @@
  * What the app keeps about one person. Every person has a database of their own, so no question to it can ever reach
  * someone else's: there is no person in any query, because there is only one.
  *
- * It holds the storage address and the name of each persona they connected, and nothing of what is in there. The name is
- * kept so that the page can show it without asking Hypersona at every visit.
+ * This part holds the storage address and the name of each persona they connected. The name is kept so that the page can
+ * show it without asking Hypersona at every visit. How their calendars are doing is in `../calendars/store.ts`.
  */
 import { randomUUID } from 'node:crypto'
 import type { Persona } from '../../shared/api.ts'
@@ -13,23 +13,7 @@ export interface Sql {
   exec(query: string, ...values: (string | number | null)[]): Record<string, unknown>[]
 }
 
-/** What the server asks of a person's database. Each answer may come from another machine. */
-export interface Person {
-  /** Keeps a persona the person connected just now, and answers with its id. */
-  keep(now: number, storage: string, name: string | undefined, allowed: boolean): Promise<string>
-  /** The personas they connected, or undefined when a session that began then has ended. */
-  personas(since: number): Promise<Persona[] | undefined>
-  /** The storage of one of their personas, or undefined when it is not theirs or the session has ended. */
-  storage(since: number, id: string): Promise<string | undefined>
-  /** Ends every session that began until now, on every device. A session that has ended can't end the ones after it. */
-  signOut(since: number, now: number): Promise<void>
-  /** Removes everything about them. */
-  forget(): Promise<void>
-}
-
-type Sync<T> = { [K in keyof T]: T[K] extends (...given: infer G) => Promise<infer R> ? (...given: G) => R : never }
-
-export class PersonStore implements Sync<Omit<Person, 'forget'>> {
+export class PersonStore {
   readonly #sql: Sql
 
   constructor(sql: Sql) {
@@ -39,36 +23,56 @@ export class PersonStore implements Sync<Omit<Person, 'forget'>> {
       storage TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL,
       allowed INTEGER NOT NULL,
+      looked INTEGER NOT NULL DEFAULT 0,
       added INTEGER NOT NULL
     ) STRICT`)
     sql.exec('CREATE TABLE IF NOT EXISTS signed_out (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER NOT NULL) STRICT')
   }
 
+  /** Keeps a persona the person connected just now, and answers with its id. */
   keep(now: number, storage: string, name: string | undefined, allowed: boolean): string {
     const [kept] = this.#sql.exec(
       `INSERT INTO persona (id, storage, name, allowed, added) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (storage) DO UPDATE SET name = excluded.name, allowed = excluded.allowed RETURNING id`,
+       ON CONFLICT (storage) DO UPDATE SET name = excluded.name, allowed = excluded.allowed, looked = 0 RETURNING id`,
       randomUUID(), storage, name ?? 'Your persona', Number(allowed), now,
     )
     return kept!.id as string
   }
 
+  /** The personas they connected, or undefined when a session that began then has ended. */
   personas(since: number): Persona[] | undefined {
-    if (this.#ended(since)) return undefined
+    if (this.ended(since)) return undefined
     return this.#sql.exec('SELECT id, name, allowed FROM persona ORDER BY rowid').map(({ id, name, allowed }) => ({ id: id as string, name: name as string, connected: allowed === 1 }))
   }
 
+  /** The personas the app may work on, whose synced calendars were not looked for since they were connected. */
+  fresh(): { id: string, storage: string }[] {
+    return this.#sql.exec('SELECT id, storage FROM persona WHERE allowed = 1 AND looked = 0') as { id: string, storage: string }[]
+  }
+
+  looked(id: string): void {
+    this.#sql.exec('UPDATE persona SET looked = 1 WHERE id = ?', id)
+  }
+
+  /** The person took the access to a persona back. */
+  lost(id: string): void {
+    this.#sql.exec('UPDATE persona SET allowed = 0 WHERE id = ?', id)
+  }
+
+  /** The storage of one of their personas, or undefined when it is not theirs or the session has ended. */
   storage(since: number, id: string): string | undefined {
-    if (this.#ended(since)) return undefined
+    if (this.ended(since)) return undefined
     return this.#sql.exec('SELECT storage FROM persona WHERE id = ?', id)[0]?.storage as string | undefined
   }
 
+  /** Ends every session that began until now, on every device. A session that has ended can't end the ones after it. */
   signOut(since: number, now: number): void {
-    if (this.#ended(since)) return
+    if (this.ended(since)) return
     this.#sql.exec('INSERT INTO signed_out (one, at) VALUES (1, ?) ON CONFLICT (one) DO UPDATE SET at = max(at, excluded.at)', now)
   }
 
-  #ended(since: number): boolean {
+  /** Whether a session that began then has ended. */
+  ended(since: number): boolean {
     const [last] = this.#sql.exec('SELECT at FROM signed_out')
     if (last !== undefined && since <= (last.at as number)) return true
     // Someone who had everything removed is signed in to nothing, and a session from before does not come back when they

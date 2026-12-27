@@ -16,8 +16,11 @@ export type LinkProblem =
   | 'too_slow'
   | 'too_large'
 
+/** What a website calls the calendar it gave (its ETag). It says nothing to another website. */
+export interface Version { host: string, tag: string }
+
 export type Opened =
-  | { state: 'read', text: string, version: string | undefined }
+  | { state: 'read', text: string, version: Version | undefined }
   /** Nothing changed since the version that was read before. */
   | { state: 'unchanged' }
   | { state: 'failed', problem: LinkProblem }
@@ -36,8 +39,8 @@ export interface Opening {
   internet: Internet
   /** The domains of this service, which it never opens. */
   ownDomains: readonly string[]
-  /** What the server called the version read before (its ETag). */
-  version?: string
+  /** The version read before. */
+  version?: Version | undefined
   limits?: Limits
 }
 
@@ -87,12 +90,11 @@ async function follow(link: string, opening: Opening, signal: AbortSignal): Prom
       headers: {
         'Accept': 'text/calendar, text/plain;q=0.5, */*;q=0.1',
         'User-Agent': 'CalendarFeeds',
-        // The version belongs to the website that gave it.
-        ...(version !== undefined && url.host === given.url.host ? { 'If-None-Match': version } : {}),
+        ...(version?.host === url.host ? { 'If-None-Match': version.tag } : {}),
       },
     })
-    if (answer.status === 304 && version !== undefined) return { state: 'unchanged' }
-    if (answer.status === 200) return { state: 'read', text: await textOf(answer, limits.bytes), version: versionOf(answer) }
+    if (answer.status === 304 && version?.host === url.host) return { state: 'unchanged' }
+    if (answer.status === 200) return { state: 'read', text: await textOf(answer, limits.bytes), version: versionOf(answer, url.host) }
 
     await answer.body?.cancel()
     if (![301, 302, 303, 307, 308].includes(answer.status)) throw new Stop(problemOf(answer.status))
@@ -124,9 +126,20 @@ function problemOf(status: number): LinkProblem {
   return status === 429 || status >= 500 ? 'busy' : 'unreachable'
 }
 
-function versionOf(answer: Response): string | undefined {
-  const version = answer.headers.get('ETag')
-  return version === null || version.length > 200 ? undefined : version
+function versionOf(answer: Response, host: string): Version | undefined {
+  const tag = answer.headers.get('ETag')
+  return tag === null || tag.length > 200 ? undefined : { host, tag }
+}
+
+/** The letters the website says it writes in, and UTF-8 when it says nothing that is known. */
+function decoderOf(answer: Response): TextDecoder {
+  const [, name] = /;\s*charset="?([\w-]{1,40})/iu.exec(answer.headers.get('Content-Type') ?? '') ?? []
+  try {
+    return new TextDecoder(name)
+  }
+  catch {
+    return new TextDecoder()
+  }
 }
 
 /** The text of an answer, counted as it comes in and after unpacking: what a server says about its size is not relied on. */
@@ -137,7 +150,7 @@ async function textOf(answer: Response, most: number): Promise<string> {
   }
   const reader = answer.body?.getReader()
   if (!reader) return ''
-  const decoder = new TextDecoder()
+  const decoder = decoderOf(answer)
   let text = ''
   let bytes = 0
   for (;;) {

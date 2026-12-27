@@ -47,7 +47,7 @@ function choose(id: string, { target }: Event): void {
 async function add(): Promise<void> {
   busy.value = true
   failed.value = false
-  const calendar: NewCalendar = { link: props.link, name: name.value, persona: persona.value, colour: colour.value, folder: folder.value === '' ? { name: name.value } : { id: folder.value } }
+  const calendar: Omit<NewCalendar, 'timeZone'> = { link: props.link, name: name.value, persona: persona.value, colour: colour.value, folder: folder.value === '' ? { name: name.value } : { id: folder.value } }
   try {
     emit('added', (await api.add(calendar)).id)
   }
