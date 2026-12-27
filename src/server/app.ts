@@ -8,6 +8,7 @@ import type { Home } from '../shared/api.ts'
 import { CALLBACK, CLIENT_DOCUMENT, clientDocument } from './auth/client.ts'
 import { Cookies, PENDING, SESSION, type Session } from './auth/cookies.ts'
 import { Hypersona } from './auth/hypersona.ts'
+import { visitorOf } from './auth/visitor.ts'
 import type { Log } from './log.ts'
 import type { Person } from './person/store.ts'
 import type { Settings } from './settings.ts'
@@ -19,6 +20,10 @@ export interface Surroundings {
   page: (request: Request) => Promise<Response>
   /** The database of one person, by their identifier. */
   person: (identifier: string) => Person
+  /** Counts one more try to sign in, and says whether this visitor may. */
+  mayTry: (visitor: string) => Promise<boolean>
+  /** The IP address a request came from. */
+  from: (request: Request) => string
   /** Reaches Hypersona. */
   fetch: typeof fetch
   log: Log
@@ -30,7 +35,7 @@ interface Variables { Variables: { session: Session } }
 const COOKIE = { path: '/', secure: true, httpOnly: true, sameSite: 'Lax' } as const
 
 /** Every address the app answers. It knows nothing of Cloudflare: `src/worker/index.ts` gives it what it needs. */
-export function createApp({ settings, page, person, fetch, log, now }: Surroundings) {
+export function createApp({ settings, page, person, mayTry, from, fetch, log, now }: Surroundings) {
   const cookies = new Cookies(settings.cookieKey, now)
   const hypersona = new Hypersona(settings, fetch, now)
   const app = new Hono<Variables>()
@@ -75,6 +80,13 @@ export function createApp({ settings, page, person, fetch, log, now }: Surroundi
       return c.redirect('/?connect=failed')
     }
   }
+
+  // Hypersona counts what it is asked by the address it comes from, which is the same for everyone who uses this app. So
+  // nobody may use that up alone: whoever tries too often is stopped before Hypersona is asked anything.
+  app.use('/auth/*', async (c, next) => {
+    if (!await mayTry(visitorOf(from(c.req.raw)))) return c.redirect('/?connect=failed')
+    return next()
+  })
 
   app.get('/auth/sign-in', c => toHypersona(c, {}))
 
@@ -127,7 +139,8 @@ export function createApp({ settings, page, person, fetch, log, now }: Surroundi
   })
 
   app.post('/api/sign-out', async (c) => {
-    await person(c.var.session.person).signOut(now().getTime())
+    const { person: identifier, since } = c.var.session
+    await person(identifier).signOut(since, now().getTime())
     deleteCookie(c, SESSION.name, COOKIE)
     return c.body(null, 204)
   })

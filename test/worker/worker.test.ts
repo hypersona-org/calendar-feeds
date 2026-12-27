@@ -51,6 +51,7 @@ beforeAll(async () => {
           COOKIE_KEY: text('A'.repeat(43)),
           SERVICE_KEY: text(JSON.stringify(await newServiceKey())),
           PEOPLE: { type: 'durable-object', worker: 'calendar-feeds', exportName: 'PersonObject' },
+          SIGN_INS: { type: 'rate-limit', namespace: '1', simple: { limit: 10, period: 60 } },
           ASSETS: { type: 'fetcher', handler: () => new Answer('<!doctype html>') },
         },
         exports: { PersonObject: { type: 'durable-object', storage: 'sqlite' } },
@@ -90,4 +91,13 @@ it('never follows Hypersona to another address with what it sends', async () => 
   expect(answer.headers.get('Location')).toBe('/?connect=failed')
   expect(reached.filter(address => address.startsWith(elsewhere!))).toEqual([])
   elsewhere = undefined
+})
+
+it('stops a visitor who tries to sign in too often, and nobody else', async () => {
+  const from = (ip: string) => ask(new Request(`${ADDRESS}/auth/sign-in`, { headers: { 'CF-Connecting-IP': ip } }))
+  const loop = []
+  for (let time = 0; time < 12; time++) loop.push((await from('198.51.100.1')).headers.get('Location'))
+  expect(loop.filter(to => to === '/?connect=failed').length).toBeGreaterThanOrEqual(1)
+  expect(loop[0]).not.toBe('/?connect=failed')
+  expect((await from('198.51.100.2')).headers.get('Location')).not.toBe('/?connect=failed')
 })

@@ -18,6 +18,8 @@ let people: Map<string, Person>
 let lines: unknown[][]
 let app: ReturnType<typeof createApp>
 let hypersona: FakeHypersona
+let tries: string[]
+let full: boolean
 
 function database(): Person {
   let store = open()
@@ -31,7 +33,7 @@ function database(): Person {
     keep: (...given) => later(() => store.keep(...given)),
     personas: since => later(() => store.personas(since)),
     storage: (...given) => later(() => store.storage(...given)),
-    signOut: at => later(() => store.signOut(at)),
+    signOut: (...given) => later(() => store.signOut(...given)),
     forget: () => later(() => { store = open() }),
   }
 }
@@ -43,6 +45,8 @@ beforeEach(() => {
   now = new Date('2027-01-10T12:00:00Z')
   people = new Map()
   lines = []
+  tries = []
+  full = false
   hypersona = new FakeHypersona(settings.hypersona, async () => (await app.request('/client.json')).json())
   app = createApp({
     settings,
@@ -51,6 +55,8 @@ beforeEach(() => {
       if (!people.has(identifier)) people.set(identifier, database())
       return people.get(identifier)!
     },
+    mayTry: visitor => Promise.resolve(tries.push(visitor) > 0 && !full),
+    from: request => request.headers.get('From-IP') ?? '192.0.2.1',
     fetch: hypersona.fetch,
     log: (...line) => void lines.push(line),
     now: () => now,
@@ -278,6 +284,26 @@ describe('a session', () => {
     expect((await home(noor)).personas).toHaveLength(1)
   })
 
+  it('that has ended does not end the ones after it, and leaves nothing behind', async () => {
+    const copy = browser()
+    const copyAgain = () => { for (const [name, value] of old) copy.cookies.set(name, value) }
+    const old = [...noor.cookies]
+    now = new Date(now.getTime() + 1_000)
+    await noor.go('/api/sign-out', { method: 'POST' })
+    now = new Date(now.getTime() + 1_000)
+    await noor.connect(hypersona)
+    now = new Date(now.getTime() + 1_000)
+    copyAgain()
+    expect((await copy.go('/api/sign-out', { method: 'POST' })).status).toBe(204)
+    expect((await home(noor)).personas).toHaveLength(1)
+
+    await noor.go('/api/me', { method: 'DELETE' })
+    copyAgain()
+    await copy.go('/api/sign-out', { method: 'POST' })
+    await noor.connect(hypersona)
+    expect((await home(noor)).personas).toHaveLength(1)
+  })
+
   it('changes nothing for a page of another site', async () => {
     for (const origin of ['https://evil.example', 'null', '']) {
       expect((await noor.go('/api/me', { method: 'DELETE', headers: { Origin: origin } })).status).toBe(403)
@@ -302,6 +328,28 @@ describe('a session', () => {
   })
 })
 
+describe('someone who tries too often', () => {
+  it('is stopped before Hypersona is asked anything, also on the way back', async () => {
+    const noor = browser()
+    hypersona.visitor = NOOR
+    const back = hypersona.approve((await noor.go('/auth/sign-in')).headers.get('Location')!)
+    const asked = hypersona.asked.length
+    full = true
+    for (const address of ['/auth/sign-in', '/auth/connect', back]) {
+      expect((await noor.go(address)).headers.get('Location')).toBe('/?connect=failed')
+    }
+    expect(hypersona.asked).toHaveLength(asked)
+    expect(noor.cookies.has('__Host-calendar-feeds')).toBe(false)
+  })
+
+  it('counts as one with every address of the same IPv6 network, and apart from others', async () => {
+    for (const ip of ['2001:db8:1:2::1', '2001:DB8:1:2:ffff::9', '2001:db8:1:3::1', '192.0.2.7', '192.0.2.8']) {
+      await app.request('/auth/sign-in', { headers: { 'From-IP': ip } })
+    }
+    expect(tries).toEqual(['2001:db8:1:2', '2001:db8:1:2', '2001:db8:1:3', '192.0.2.7', '192.0.2.8'])
+  })
+})
+
 describe('when something else goes wrong', () => {
   it('says so without details', async () => {
     const noor = browser()
@@ -315,7 +363,7 @@ describe('when something else goes wrong', () => {
   })
 
   it('comes back when Hypersona cannot be reached', async () => {
-    const off = createApp({ settings, page: () => Promise.reject(new Error()), person: () => database(), fetch: () => Promise.reject(new Error('offline')), log: (...line) => void lines.push(line), now: () => now })
+    const off = createApp({ settings, page: () => Promise.reject(new Error()), person: () => database(), fetch: () => Promise.reject(new Error('offline')), mayTry: () => Promise.resolve(true), from: () => '192.0.2.1', log: (...line) => void lines.push(line), now: () => now })
     const answer = await off.request('/auth/sign-in')
     expect(answer.headers.get('Location')).toBe('/?connect=failed')
     expect(lines).toMatchObject([['connect.not_started', { code: 'discovery_failed' }]])

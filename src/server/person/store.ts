@@ -21,8 +21,8 @@ export interface Person {
   personas(since: number): Promise<Persona[] | undefined>
   /** The storage of one of their personas, or undefined when it is not theirs or the session has ended. */
   storage(since: number, id: string): Promise<string | undefined>
-  /** Ends every session that began until now, on every device. */
-  signOut(now: number): Promise<void>
+  /** Ends every session that began until now, on every device. A session that has ended can't end the ones after it. */
+  signOut(since: number, now: number): Promise<void>
   /** Removes everything about them. */
   forget(): Promise<void>
 }
@@ -63,7 +63,8 @@ export class PersonStore implements Sync<Omit<Person, 'forget'>> {
     return this.#sql.exec('SELECT storage FROM persona WHERE id = ?', id)[0]?.storage as string | undefined
   }
 
-  signOut(now: number): void {
+  signOut(since: number, now: number): void {
+    if (this.#ended(since)) return
     this.#sql.exec('INSERT INTO signed_out (one, at) VALUES (1, ?) ON CONFLICT (one) DO UPDATE SET at = max(at, excluded.at)', now)
   }
 

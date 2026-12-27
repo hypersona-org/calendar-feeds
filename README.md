@@ -20,6 +20,10 @@ It is also an example for developers: it shows how a service works on a person's
 
 Each person has a database of their own, a Cloudflare Durable Object in the EU. It holds the address and the name of each persona they connected, when, whether the app may work while they are away, and when they last signed out. `DELETE /api/me` removes all of it. No calendar link, no event and no token is in it.
 
+### How often someone may try
+
+Hypersona counts what it is asked by the address it comes from, and everyone who uses this app comes from Cloudflare's. So each visitor may open an address under `/auth/` ten times a minute, and is told to try again later after that, before Hypersona is asked anything. IPv6 addresses of the same /64 count as one visitor.
+
 ### Settings
 
 | Setting | What it is |
@@ -92,7 +96,13 @@ npm test         # typecheck, lint, build, unit tests with coverage and the brow
 npm run browser  # the tests of what `npm run build` made: the page in a browser and the Worker in Cloudflare's runtime
 ```
 
-On your own computer you can open the page, but signing in needs an address that Hypersona can reach, because it reads the client document there. For that, use a tunnel with an HTTPS address and give that address as `APP_URL`.
+On your own computer you can open the page, but signing in needs an address that Hypersona can reach, because it reads the client document there. For that, use a tunnel with an HTTPS address, such as `https://feeds.example.org`:
+
+```bash
+npm run dev -- --var APP_URL:https://feeds.example.org
+```
+
+Let the tunnel send `Host: localhost:8787` to the app. With its own name there, `wrangler dev` rewrites the `Origin` of each request, and the app refuses every change.
 
 The browser tests need Chromium once: `npx playwright install chromium`. To use one you already have, set `CHROMIUM_PATH` to it.
 

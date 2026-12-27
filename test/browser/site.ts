@@ -15,6 +15,8 @@ const unused = () => { throw new Error('Not in these tests') }
 const app = createApp({
   settings: { address: 'http://localhost', hypersona: 'https://hypersona.test', cookieKey: new Uint8Array(32), serviceKey: { kid: 'none' } },
   person: unused,
+  mayTry: unused,
+  from: unused,
   fetch: unused,
   log: unused,
   now: () => new Date(NOW),

@@ -9,6 +9,8 @@ export { PersonObject } from './person.ts'
 export interface Env {
   /** The built page (`dist/web`). */
   ASSETS: Fetcher
+  /** Counts who tries to sign in. */
+  SIGN_INS: RateLimit
   PEOPLE: DurableObjectNamespace<PersonObject>
   /** Where the databases are: `eu`. */
   DATABASES: string
@@ -26,6 +28,9 @@ export default {
       settings: readSettings(env),
       page: asked => env.ASSETS.fetch(asked),
       person: people(env.PEOPLE, env.DATABASES),
+      mayTry: async visitor => (await env.SIGN_INS.limit({ key: visitor })).success,
+      // Cloudflare writes this header itself, over whatever a visitor sends.
+      from: asked => asked.headers.get('CF-Connecting-IP') ?? '',
       fetch: reach,
       log,
       now: () => new Date(),
