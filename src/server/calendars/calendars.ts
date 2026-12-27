@@ -42,6 +42,8 @@ const LONGEST_ROUND = 10 * 60_000
 /** Someone who presses a button waits this long for the update. It goes on after that. */
 const LONGEST_WAIT = 15_000
 const MINUTE = 60_000
+/** A persona that the app may no longer work on is kept this long, in case the person connects it again. */
+const KEPT = 90 * DAY
 
 export type Added = { id: string } | { refused: 'too_many' | 'not_a_link' } | 'not_found'
 
@@ -186,11 +188,38 @@ export class Calendars {
     const began = now()
     // Should this be broken off, the work goes on from here.
     wake(began + 15 * MINUTE)
+    await this.#ask()
     for (const id of store.due(began)) {
       if (now() - began > LONGEST_ROUND) break
       await this.#update(id)
     }
     this.#sleep()
+  }
+
+  /**
+   * Asks Hypersona once a day about personas that the app may not work on. It may have said no by a mistake that is over,
+   * and after some months without a yes the persona is removed here. What is in Hypersona stays there.
+   */
+  async #ask(): Promise<void> {
+    const { people, store, hypersona, now, log } = this.#with
+    for (const { id, storage, lost } of store.unsure(now() - DAY)) {
+      if (lost !== null && lost <= now() - KEPT) {
+        people.remove(id)
+        continue
+      }
+      try {
+        await hypersona.service(storage).fresh()
+        people.found(id, now())
+        if (lost !== null) store.wake(id, now())
+      }
+      catch (error) {
+        if (refused(error)) people.lost(id, now())
+        else {
+          people.asked(id, now())
+          log('update.failed', error)
+        }
+      }
+    }
   }
 
   /** Finds the synced calendars of personas that were connected just now: the person may have used the app before. */
@@ -221,7 +250,7 @@ export class Calendars {
       }
       catch (error) {
         if (!refused(error)) throw error
-        people.lost(persona)
+        people.lost(persona, now())
       }
     }
     this.#sleep()
@@ -267,7 +296,7 @@ export class Calendars {
       await update(store.get(id)!, synced, storage, { store, internet, now })
     }
     catch (error) {
-      if (refused(error)) people.lost(row.persona)
+      if (refused(error)) people.lost(row.persona, now())
       else {
         if (!(error instanceof FolderGone)) log('update.failed', error)
         else await storage.changeCalendar(row.resource, { paused: true }).catch((problem: unknown) => log('update.failed', problem))
@@ -322,7 +351,7 @@ export class Calendars {
     }
     catch (error) {
       if (!refused(error)) throw error
-      people.lost(row.persona)
+      people.lost(row.persona, now())
       return { coming: [] }
     }
   }
@@ -373,7 +402,7 @@ export class Calendars {
     }
     catch (error) {
       if (!refused(error)) throw error
-      this.#with.people.lost(persona)
+      this.#with.people.lost(persona, this.#with.now())
       return 'not_found'
     }
   }
@@ -393,7 +422,7 @@ export class Calendars {
   }
 
   #sleep(): void {
-    const soonest = this.#with.store.soonest()
+    const soonest = this.#with.store.soonest(DAY)
     if (soonest !== undefined) this.#with.wake(soonest)
   }
 }

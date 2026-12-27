@@ -20,7 +20,7 @@ It is also an example for developers: it shows how a service works on a person's
 
 Each person has a database of their own, a Cloudflare Durable Object in the EU. It holds:
 
-- of each persona they connected: its address and name, when, and whether the app may work while they are away;
+- of each persona they connected: its address and name, when, whether the app may work while they are away and since when not;
 - of each calendar they follow: its name, folder, colour, website and time zone, how its last ten updates went, and what the website calls the version read last;
 - of each event that was written: where it is in Hypersona, when it begins and is over, and whether it repeats. The event's own name and content are there only as a hash, which shows that it changed;
 - when they last signed out, and how many links they opened this hour.
@@ -41,7 +41,7 @@ The calendars' links and the events themselves are in the person's Hypersona onl
 - An event that the person or another app took out of its synced calendar is left alone, and so are the people who were added to one.
 - Deleting the folder in Hypersona pauses its calendar. Resuming makes a new folder.
 - Following a calendar again takes over the events that stayed.
-- Without the person's permission nothing is asked of Hypersona or of a website, until they connect the persona again.
+- Without the person's permission no website is asked anything, and Hypersona only once a day whether the app may work again. After three months without it, the persona and its calendars are removed here, and with the last persona the whole database.
 
 ### How often someone may try
 

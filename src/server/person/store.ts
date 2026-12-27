@@ -23,6 +23,8 @@ export class PersonStore {
       storage TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL,
       allowed INTEGER NOT NULL,
+      lost INTEGER,
+      asked INTEGER NOT NULL,
       looked INTEGER NOT NULL DEFAULT 0,
       added INTEGER NOT NULL
     ) STRICT`)
@@ -32,9 +34,9 @@ export class PersonStore {
   /** Keeps a persona the person connected just now, and answers with its id. */
   keep(now: number, storage: string, name: string | undefined, allowed: boolean): string {
     const [kept] = this.#sql.exec(
-      `INSERT INTO persona (id, storage, name, allowed, added) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (storage) DO UPDATE SET name = excluded.name, allowed = excluded.allowed, looked = 0 RETURNING id`,
-      randomUUID(), storage, name ?? 'Your persona', Number(allowed), now,
+      `INSERT INTO persona (id, storage, name, allowed, lost, asked, added) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (storage) DO UPDATE SET name = excluded.name, allowed = excluded.allowed, lost = excluded.lost, asked = excluded.asked, looked = 0 RETURNING id`,
+      randomUUID(), storage, name ?? 'Your persona', Number(allowed), allowed ? null : now, now, now,
     )
     return kept!.id as string
   }
@@ -54,9 +56,29 @@ export class PersonStore {
     this.#sql.exec('UPDATE persona SET looked = 1 WHERE id = ?', id)
   }
 
-  /** The person took the access to a persona back. */
-  lost(id: string): void {
-    this.#sql.exec('UPDATE persona SET allowed = 0 WHERE id = ?', id)
+  /** Hypersona said just now that the app may not work on a persona (any more). */
+  lost(id: string, now: number): void {
+    this.#sql.exec('UPDATE persona SET allowed = 0, lost = coalesce(lost, ?), asked = ? WHERE id = ?', now, now, id)
+  }
+
+  /** Hypersona said just now that the app may work on a persona. */
+  found(id: string, now: number): void {
+    this.#sql.exec('UPDATE persona SET allowed = 1, lost = NULL, asked = ? WHERE id = ?', now, id)
+  }
+
+  /** Hypersona was asked, and did not say. */
+  asked(id: string, now: number): void {
+    this.#sql.exec('UPDATE persona SET asked = ? WHERE id = ?', now, id)
+  }
+
+  /** Removes a persona, with everything about its calendars. */
+  remove(id: string): void {
+    this.#sql.exec('DELETE FROM persona WHERE id = ?', id)
+  }
+
+  /** Whether there is nobody here any more. */
+  empty(): boolean {
+    return this.#sql.exec('SELECT 1 FROM persona LIMIT 1').length === 0
   }
 
   /** The storage of one of their personas, or undefined when it is not theirs or the session has ended. */

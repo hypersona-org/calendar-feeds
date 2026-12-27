@@ -72,7 +72,7 @@ export class FakeStorages {
     if (id === storage) return json({ service: [{ type: 'StorageRoot', serviceEndpoint: root }, { type: 'TypeSearchService', serviceEndpoint: `${root}search` }] })
     if (id === `${root}search`) {
       const wanted = (await request.json<Record<string, string[]>>())[CONFORMS_TO]![0]!
-      return this.#list(([, item]) => item.kind === wanted.replace(/@1#/u, '@1.2.0#'))
+      return this.#list(([found, item]) => found.startsWith(root) && item.kind === wanted.replace(/@1#/u, '@1.2.0#'))
     }
     if (id.endsWith('.meta')) return this.#meta(id, request)
     if (request.method === 'POST') return this.#post(id, root, request)
