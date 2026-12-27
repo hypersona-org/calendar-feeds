@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "calendar-feeds",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // The app answers on its own address only, never on workers.dev or on a preview address.
+  "workers_dev": false,
+  "preview_urls": false,
+  // The built page. The Worker answers first, so its headers and its routes hold for every address.
+  "assets": { "directory": "dist/web", "binding": "ASSETS", "run_worker_first": true },
+  // The platform's own line for each request holds the full address, and the address a sign-in returns to holds its
+  // code. So those lines and the traces stay off.
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": false }
+  }
+}
