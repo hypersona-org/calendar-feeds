@@ -7,6 +7,8 @@ export interface Blocks {
   /** The lines of the calendar itself, such as its name. */
   calendar: Block
   events: Block[]
+  /** Events that begin and never end. */
+  unfinished: number
   /** Each time zone the file wrote out, as text. */
   zones: string[]
 }
@@ -38,7 +40,7 @@ const MOST_EVENTS = 20_000
  * events it lacks would look as if someone deleted them.
  */
 export function blocksOf(text: string): Blocks {
-  const found: Blocks = { calendar: new Map(), events: [], zones: [] }
+  const found: Blocks = { calendar: new Map(), events: [], unfinished: 0, zones: [] }
   const open: string[] = []
   let event: Block | undefined
   let zone: string[] | undefined
@@ -57,7 +59,10 @@ export function blocksOf(text: string): Blocks {
       if (open.length === DEEPEST) throw new CalendarError('not_a_calendar')
       open.push(inside)
       if (inside === 'VCALENDAR') ended = false
-      if (inside === 'VEVENT') event = new Map()
+      if (inside === 'VEVENT') {
+        if (event) found.unfinished++
+        event = new Map()
+      }
       if (inside === 'VTIMEZONE') zone = []
     }
     const within = open.at(-1)
@@ -70,6 +75,10 @@ export function blocksOf(text: string): Blocks {
       if (inside === 'VEVENT' && event) {
         if (found.events.length === MOST_EVENTS) throw new CalendarError('too_large')
         found.events.push(event)
+        event = undefined
+      }
+      if (event && !open.includes('VEVENT')) {
+        found.unfinished++
         event = undefined
       }
       if (inside === 'VTIMEZONE' && zone) {

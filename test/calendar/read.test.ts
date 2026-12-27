@@ -95,6 +95,19 @@ describe('time zones', () => {
     expect(at('+0200', '+0300').start).toBe('2027-07-16T10:15:00+03:00')
   })
 
+  it('writes a zone the way every app knows it, whatever capitals the file uses', () => {
+    expect(zoneOf('europe/brussels')).toBe('Europe/Brussels')
+    expect(zoneOf('AMERICA/new_york')).toBe('America/New_York')
+    expect(zoneOf('Europe/Kyiv')).toBe('Europe/Kyiv')
+  })
+
+  it('follows the rules of today, not those that ended long ago', () => {
+    const old = ['BEGIN:DAYLIGHT', 'DTSTART:19160501T000000', 'TZOFFSETFROM:+0100', 'TZOFFSETTO:+0500', 'RRULE:FREQ=YEARLY;BYDAY=1MO;BYMONTH=5;UNTIL=19400501T000000Z', 'END:DAYLIGHT']
+    const zone = outlook('Mine', '+0200', '+0300')
+    const { events } = read(calendar(...zone.slice(0, 2), ...old, ...zone.slice(2), event('UID:a', 'DTSTART;TZID=Mine:20270716T101500'), event('UID:b', 'DTSTART;TZID=Mine:20270116T101500')))
+    expect(events.map(({ start }) => start)).toEqual(['2027-01-16T10:15:00+02:00', '2027-07-16T10:15:00+03:00'])
+  })
+
   it('takes the person’s zone when nothing says which it is', () => {
     expect(zoneOf('My own zone')).toBe('Europe/Brussels')
     expect(zoneOf('"+01:00"')).toBe('Europe/Brussels')
@@ -162,6 +175,15 @@ describe('a repeating event', () => {
     ])
   })
 
+  it('counts the days of an added time, also when the clocks change in them', () => {
+    const { events } = read(calendar(event('UID:a', 'DTSTART;VALUE=DATE:20270201', 'DTEND;VALUE=DATE:20270204', 'RDATE;VALUE=DATE:20270326,20271029')))
+    expect(events.map(({ start, end }) => [start, end])).toEqual([
+      ['2027-02-01T00:00:00+01:00', '2027-02-04T00:00:00+01:00'],
+      ['2027-03-26T00:00:00+01:00', '2027-03-29T00:00:00+02:00'],
+      ['2027-10-29T00:00:00+02:00', '2027-11-01T00:00:00+01:00'],
+    ])
+  })
+
   it('repeats whole days', () => {
     expect(one('UID:b', 'SUMMARY:Birthday', 'DTSTART;VALUE=DATE:20200514', 'RRULE:FREQ=YEARLY', 'EXDATE;VALUE=DATE:20270514')).toMatchObject({ allDay: true, recurrence: 'FREQ=YEARLY', exceptions: ['2027-05-14T00:00:00+02:00'] })
   })
@@ -192,6 +214,15 @@ describe('which events are kept', () => {
     expect(events.map(({ key }) => key)).toEqual(['goes on', 'recent'])
   })
 
+  it('leaves out a rule that ended by its count, and keeps one that may still go on', () => {
+    const series = (rule: string, start = '20200106T100000Z') => read(calendar(event('UID:a', `DTSTART:${start}`, `RRULE:${rule}`))).events.length
+    expect(series('FREQ=WEEKLY;COUNT=3')).toBe(0)
+    expect(series('COUNT=10;BYDAY=MO,WE;INTERVAL=2;FREQ=WEEKLY')).toBe(0)
+    expect(series('FREQ=DAILY;COUNT=5')).toBe(0)
+    for (const rule of ['FREQ=WEEKLY;COUNT=400', 'FREQ=WEEKLY;INTERVAL=40;COUNT=10', 'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=29;COUNT=3', 'FREQ=YEARLY;COUNT=10']) expect(series(rule), rule).toBe(1)
+    expect(series('FREQ=WEEKLY;COUNT=3', '20261201T100000Z')).toBe(1)
+  })
+
   it('keeps what comes next when there are too many, and says how many are left out', () => {
     const { events, leftOut } = read(calendar(...Array.from({ length: 12 }, (_, month) => event(`UID:${month + 1}`, `DTSTART:2027${String(month + 1).padStart(2, '0')}02T100000Z`))), { most: 3 })
     expect(events.map(({ key }) => key)).toEqual(['2', '3', '4'])
@@ -201,6 +232,12 @@ describe('which events are kept', () => {
   it('takes the latest version of an event the file holds twice', () => {
     const { events } = read(calendar(event('UID:a', 'SEQUENCE:3', 'SUMMARY:new', 'DTSTART:20270202T100000Z'), event('UID:a', 'SEQUENCE:1', 'SUMMARY:old', 'DTSTART:20270201T100000Z')))
     expect(events.map(({ summary }) => summary)).toEqual(['new'])
+  })
+
+  it('never brings back an older version, also when it comes later in the file or was cancelled since', () => {
+    const latest = (...more: string[]) => read(calendar(event('UID:a', 'SEQUENCE:2', 'SUMMARY:new', 'DTSTART:20270201T100000Z', ...more), event('UID:a', 'SEQUENCE:1', 'SUMMARY:old', 'DTSTART:20270201T100000Z'))).events.map(({ summary }) => summary)
+    expect(latest()).toEqual(['new'])
+    expect(latest('STATUS:CANCELLED')).toEqual([])
   })
 
   it('keeps every event of a file that gives all of them the same UID', () => {
@@ -245,6 +282,15 @@ describe('a file that cannot be trusted', () => {
     expect(unreadable).toBe(4)
   })
 
+  it('counts an event that never ends in the file', () => {
+    const open = 'BEGIN:VEVENT\r\nUID:open\r\nDTSTART:20270201T100000Z'
+    const ok = event('UID:ok', 'DTSTART:20270201T100000Z')
+    for (const text of [calendar(ok, open), calendar(open, ok), calendar(open, 'BEGIN:VALARM', ok)]) {
+      const { events, unreadable } = read(text)
+      expect([events.map(({ key }) => key), unreadable]).toEqual([['ok'], 1])
+    }
+  })
+
   it('turns HTML into words and never keeps an address that runs something', () => {
     const { description, url, summary } = one('UID:a', 'DTSTART:20270201T100000Z', 'SUMMARY:<b>Party</b> <script>alert(1)</script>', 'DESCRIPTION:<p>Bring &amp; share</p><a href="javascript:alert(1)">here</a>', 'URL:javascript:alert(1)')
     expect(summary).toBe('Party alert(1)')
@@ -282,6 +328,13 @@ describe('a file that cannot be trusted', () => {
       opened: calendar(fill('BEGIN:X\r\n')),
       closed: calendar(Array.from({ length: 100_000 }, (_, i) => `BEGIN:X${i}`).join('\r\n'), fill('END:Q\r\n')),
       zones: calendar(...Array.from({ length: 60_000 }, (_, i) => event(`DTSTART;TZID=Zone ${i}:20270201T100000`))),
+      capitals: capitals(0),
+      words: calendar(...Array.from({ length: 40 }, (_, i) => event(`UID:${i}`, 'DTSTART:20270201T100000Z', `DESCRIPTION:${'<b>long</b> '.repeat(9_000)}`,
+        `RDATE:${Array.from({ length: 990 }, (_, day) => new Date(Date.UTC(2027, 2, 1 + day)).toISOString().slice(0, 19).replace(/[-:]/gu, '')).join(',')}`))),
+      written: calendar(...yearly('Mine', 1), ...Array.from({ length: 100 }, (_, i) => event(`DTSTART;TZID=Zone ${i}:20270201T100000`)),
+        ...Array.from({ length: 19_000 }, (_, i) => event(`UID:${i}`, 'DTSTART;TZID=Mine:20270201T100000'))),
+      ancient: calendar(...Array.from({ length: 50 }, (_, i) => yearly(`Zone ${i}`, 20)).flat(), ...Array.from({ length: 5_000 }, (_, i) => event(`UID:${i}`, `DTSTART;TZID=Zone ${i % 50}:20270201T100000`))),
+      ruled: calendar(...Array.from({ length: 50 }, (_, i) => yearly(`Zone ${i}`, 32)).flat(), ...Array.from({ length: 50 }, (_, i) => event(`UID:${i}`, `DTSTART;TZID=Zone ${i}:20270201T100000`))),
     }
     for (const [name, text] of Object.entries(files)) {
       const started = performance.now()
@@ -295,4 +348,24 @@ describe('a file that cannot be trusted', () => {
       expect(ms, name).toBeLessThan(5_000)
     }
   })
+
+  it('keeps nothing in memory of the names a file made up', { timeout: 60_000 }, () => {
+    read(capitals(0))
+    const before = process.memoryUsage().rss
+    read(capitals(20_000))
+    expect(process.memoryUsage().rss - before).toBeLessThan(150 * 1024 * 1024)
+  })
+
+  /** One zone in 20,000 mixtures of capitals and small letters. */
+  function capitals(from: number): string {
+    const letters = [...'america/argentina/comodrivadavia']
+    const mixed = (number: number) => letters.map((letter, i) => (number >> (i % 17)) & 1 ? letter.toUpperCase() : letter).join('')
+    return calendar(...Array.from({ length: 20_000 }, (_, i) => event(`UID:${i}`, `DTSTART;TZID=${mixed(from + i)}:20270201T100000`)))
+  }
+
+  /** A zone of the file's own, like no other, with yearly rules since the year 1. */
+  function yearly(name: string, rules: number): string[] {
+    const part = (i: number) => ['BEGIN:STANDARD', 'DTSTART:00010101T000000', 'TZOFFSETFROM:+0100', `TZOFFSETTO:+01${String(i + 11)}`, `RRULE:FREQ=YEARLY;BYMONTH=${i % 12 + 1};BYDAY=${i % 4 + 1}SU`, 'END:STANDARD']
+    return ['BEGIN:VTIMEZONE', `TZID:${name}`, ...Array.from({ length: rules }, (_, i) => part(i)).flat(), 'END:VTIMEZONE']
+  }
 })

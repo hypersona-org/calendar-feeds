@@ -36,7 +36,7 @@ export interface Reading {
   name?: string
   /** What happens next comes first, then what is over, the latest first. */
   events: CalendarEvent[]
-  /** Events that have no start or summary that can be read. */
+  /** Events that never end in the file, or have no start that can be read. */
   unreadable: number
   /** Events that did not fit under `most`. */
   leftOut: number
@@ -77,14 +77,14 @@ const MOST_EXCEPTIONS = 1_000
 const MOST_TIMES = 50_000
 
 export function readCalendar(text: string, options: Options): Reading {
-  const { calendar, events, zones } = blocksOf(text)
+  const { calendar, events, unfinished, zones } = blocksOf(text)
   const named = first(calendar, 'X-WR-TIMEZONE')
   const said = named === undefined ? undefined : zoneNamed(named, options.timeZone)
   // Many calendars say UTC when nobody chose a zone.
   const home = said === undefined || said === 'UTC' ? options.timeZone : said
   const context: Context = { ...options, home, zoneOf: zoneFinder(zones, home, options), times: 0 }
 
-  let unreadable = 0
+  let unreadable = unfinished
   const drafts: Draft[] = []
   for (const block of events) {
     const draft = draftOf(block, context)
@@ -114,7 +114,7 @@ interface Context extends Options {
 interface Found {
   event: CalendarEvent
   at: number
-  /** When it is over. A repeating event counts as never over. */
+  /** When it is over. A repeating event without an end is never over. */
   over: number
 }
 
@@ -245,43 +245,55 @@ interface Series { name: string, main: Draft | undefined, times: Draft[] }
 
 function seriesOf(drafts: Draft[]): Map<string, Series> {
   const all = new Map<string, Series>()
+  const latest = new Map<string, number>()
   const of = (key: string): Series => {
     const series = all.get(key) ?? { name: key, main: undefined, times: [] }
     all.set(key, series)
     return series
   }
-  for (const draft of drafts) {
-    // Without a UID an event is known by its words and its start.
-    const uid = draft.uid ?? `${(first(draft.block, 'SUMMARY') ?? '').slice(0, 200)} ${new Date(draft.at).toISOString()}`
+  // Without a UID an event is known by its words and its start.
+  const named = drafts.map(draft => ({ draft, uid: draft.uid ?? `${(first(draft.block, 'SUMMARY') ?? '').slice(0, 200)} ${new Date(draft.at).toISOString()}` }))
+  for (const { draft, uid } of named) {
+    if (!draft.replaces) latest.set(uid, Math.max(draft.sequence, latest.get(uid) ?? 0))
+  }
+  for (const { draft, uid } of named) {
     if (draft.replaces) {
       of(uid).times.push(draft)
       continue
     }
+    // Only the latest version of an event counts, wherever it is in the file.
+    if (draft.sequence < latest.get(uid)!) continue
     const series = of(uid)
-    // The later version of an event counts. Some files give every event the same UID: those stay events of their own.
-    if (!series.main || draft.sequence > series.main.sequence || draft.at === series.main.at) series.main = draft
-    else if (draft.sequence === series.main.sequence) of(`${uid} ${new Date(draft.at).toISOString()}`).main = draft
+    // Some files give every event the same UID: those stay events of their own.
+    if (!series.main || draft.at === series.main.at) series.main = draft
+    else of(`${uid} ${new Date(draft.at).toISOString()}`).main = draft
   }
   return all
 }
 
 function eventsOf({ name, main, times }: Series, context: Context): Found[] {
   const latest = latestVersions(times, context)
-  const own = latest.filter(({ draft }) => !draft.cancelled).map(({ draft, had }) => foundOf(draft, name, had))
+  const own = latest.filter(({ draft }) => !draft.cancelled).map(({ draft, had }) => foundOf(draft, wordsOf(draft.block), name, had))
   if (!main || main.cancelled) return kept(main ? [] : own, context)
 
   const replaced = latest.map(({ had }) => had)
   const skipped = new Set([...timesOf(main.block, 'EXDATE', context).map(time => startOn(time, main, context)), ...replaced])
-  const length = main.ends === undefined ? undefined : main.ends - main.at
+  // One event can have a thousand added times, so its words are read once for all of them.
+  const words = wordsOf(main.block)
+  const endFrom = (time: Time, at: number): number | undefined => {
+    if (main.ends === undefined) return undefined
+    const length = main.ends - main.at
+    return main.start.day ? dayAfter(time, Math.round(length / DAY), context) : at + length
+  }
   const added = timesOf(main.block, 'RDATE', context)
-    .map(time => startOn(time, main, context))
-    .filter(at => at !== main.at && !skipped.has(at))
-    .map(at => foundOf({ ...main, at, rule: undefined, ends: length === undefined ? undefined : at + length }, name, at))
+    .map(time => ({ time, at: startOn(time, main, context) }))
+    .filter(({ at }) => at !== main.at && !skipped.has(at))
+    .map(({ time, at }) => foundOf({ ...main, at, rule: undefined, ends: endFrom(time, at) }, words, name, at))
 
   // An event that happens once, and that time was cancelled or moved, is gone itself.
   if (main.rule === undefined && skipped.has(main.at)) return kept([...added, ...own], context)
   const exceptions = main.rule === undefined ? [] : [...skipped].sort((a, b) => a - b).slice(-MOST_EXCEPTIONS)
-  return kept([foundOf(main, name, undefined, exceptions), ...added, ...own], context)
+  return kept([foundOf(main, words, name, undefined, exceptions), ...added, ...own], context)
 }
 
 /** Each moved or cancelled time once, by the start it had. */
@@ -306,39 +318,53 @@ function startOn(time: Time, main: Draft, context: Context): number {
 
 function kept(found: Found[], context: Context): Found[] {
   const from = context.from.getTime()
-  return found.filter(({ over, event }) => over > from && !hasEnded(event.recurrence, from))
+  return found.filter(({ over }) => over > from)
 }
 
-/** Whether a rule names a last day that is over. */
-function hasEnded(rule: string | undefined, from: number): boolean {
-  const [, year, month, day] = /(?:^|;)UNTIL=(\d{4})(\d\d)(\d\d)/u.exec(rule ?? '') ?? []
-  return year !== undefined && Date.UTC(Number(year), Number(month) - 1, Number(day)) + 2 * DAY < from
+/** A rule that is sure to end by its count: one time at least in each of its weeks, or on one day in seven. */
+const COUNTED = /^(?=.*COUNT=(\d+))(?=.*FREQ=(?:DAILY|WEEKLY))(?=(?:.*INTERVAL=(\d+))?)(?:;?(?:FREQ|COUNT|INTERVAL|BYDAY|WKST)=[^;]+)+$/u
+
+/** A moment after the last time of a rule, close enough to know that it is long over. */
+function lastOf(rule: string, at: number): number {
+  const [, year, month, day] = /(?:^|;)UNTIL=(\d{4})(\d\d)(\d\d)/u.exec(rule) ?? []
+  if (year !== undefined) return Date.UTC(Number(year), Number(month) - 1, Number(day)) + 2 * DAY
+  const [, count, interval] = COUNTED.exec(rule) ?? []
+  if (count !== undefined) return at + (Number(count) * Math.max(1, Number(interval ?? 1)) + 1) * 7 * DAY
+  return Number.POSITIVE_INFINITY
 }
 
-function foundOf(draft: Draft, name: string, had?: number, exceptions: number[] = []): Found {
-  const { block, zone, at, ends, rule, uid } = draft
+type Words = Pick<CalendarEvent, 'summary' | 'location' | 'description' | 'url'>
+
+function wordsOf(block: Block): Words {
   const word = (property: string, longest: number) => plainText(first(block, property) ?? '', longest)
-  const summary = word('SUMMARY', LONGEST.summary) ?? 'Untitled event'
   const location = word('LOCATION', LONGEST.location)
   const description = word('DESCRIPTION', LONGEST.description)
   const url = webAddress(first(block, 'URL') ?? '')
+  return {
+    summary: word('SUMMARY', LONGEST.summary) ?? 'Untitled event',
+    ...(location === undefined ? {} : { location }),
+    ...(description === undefined ? {} : { description }),
+    ...(url === undefined ? {} : { url }),
+  }
+}
+
+function foundOf(draft: Draft, words: Words, name: string, had?: number, exceptions: number[] = []): Found {
+  const { zone, at, ends, rule, uid } = draft
   const event: CalendarEvent = {
     // The moment in UTC, not as it is written: that changes with the person's time zone.
     key: had === undefined ? name : `${name} ${new Date(had).toISOString()}`,
     ...(uid === undefined ? {} : { uid }),
     ...(had === undefined ? {} : { occurrence: written(had, zone) }),
-    summary,
+    ...words,
     start: written(at, zone),
     ...(ends === undefined ? {} : { end: written(ends, zone) }),
     ...(draft.start.day ? { allDay: true as const } : {}),
     timeZone: zone,
     ...(rule === undefined ? {} : { recurrence: rule }),
     ...(exceptions.length === 0 ? {} : { exceptions: exceptions.map(moment => written(moment, zone)) }),
-    ...(location === undefined ? {} : { location }),
-    ...(description === undefined ? {} : { description }),
-    ...(url === undefined ? {} : { url }),
   }
-  return { event, at, over: rule === undefined ? ends ?? at : Number.POSITIVE_INFINITY }
+  const length = (ends ?? at) - at
+  return { event, at, over: (rule === undefined ? at : lastOf(rule, at)) + length }
 }
 
 // Time zones the file wrote out
@@ -350,14 +376,17 @@ function zoneFinder(zones: string[], home: string, { timeZone, now }: Options): 
     const zone = writtenZone(text)
     if (zone) written.set(zone.tzid, zone)
   }
+  // Comparing the clocks of a written zone with those of every other zone is slow, so it is done once for each.
+  const alike = new Map<string, string | undefined>()
+  const like = (name: string): string | undefined => {
+    const zone = written.get(name)
+    if (zone && !alike.has(name)) alike.set(name, zoneLike(rulesOf(zone), now.getUTCFullYear(), timeZone))
+    return alike.get(name)
+  }
   const known = new Map<string, string>()
   return (name) => {
-    let zone = known.get(name)
-    if (zone === undefined) {
-      const rules = written.get(name)
-      zone = zoneNamed(name, timeZone) ?? (rules ? zoneLike(rulesOf(rules), now.getUTCFullYear(), timeZone) : undefined) ?? home
-      if (known.size < 100) known.set(name, zone)
-    }
+    const zone = known.get(name) ?? zoneNamed(name, timeZone) ?? like(name) ?? home
+    if (known.size < 100) known.set(name, zone)
     return zone
   }
 }
@@ -365,15 +394,28 @@ function zoneFinder(zones: string[], home: string, { timeZone, now }: Options): 
 /** Only rules such as "the last Sunday of March" are followed: any other could name more changes than can be counted. */
 const YEARLY = /^RRULE:(?=.*FREQ=YEARLY)(?=.*BYMONTH=\d)(?=.*BYDAY=[+-]?\d)(?:;?(?:FREQ=YEARLY|INTERVAL=1|BYMONTH=(?:[1-9]|1[0-2])|BYDAY=[+-]?[1-5](?:SU|MO|TU|WE|TH|FR|SA)|WKST=[A-Z]{2}|UNTIL=\d{8}(?:T\d{6}Z?)?))+$/iu
 
+const MOST_RULES = 20
+
 function writtenZone(text: string): ICAL.Timezone | undefined {
   const rules = text.split('\r\n').filter(line => /^(?:RRULE|EXRULE)\b/iu.test(line))
-  if (!rules.every(rule => YEARLY.test(rule))) return undefined
+  if (rules.length > MOST_RULES || !rules.every(rule => YEARLY.test(rule))) return undefined
   try {
-    return new ICAL.Timezone(ICAL.Component.fromString(text))
+    return new ICAL.Timezone(ICAL.Component.fromString(text.replace(/^BEGIN:(STANDARD|DAYLIGHT)$.*?^END:\1$/gimsu, sinceThen)))
   }
   catch {
     return undefined
   }
+}
+
+/**
+ * A part of a zone, with its yearly rules from 1972 on. Every change of the clocks since a rule began is worked out, and
+ * files begin in 1601 or in the year 1. Only the clocks of today are asked for. 1972 has a 29 February.
+ */
+function sinceThen(part: string): string {
+  if (!/^RRULE/imu.test(part)) return part
+  return part
+    .replace(/^RRULE:.*UNTIL=(\d{4}).*\r?\n/gimu, (rule, year: string) => Number(year) < 1972 ? '' : rule)
+    .replace(/^(DTSTART[^:\r\n]*:)(\d{4})/imu, (whole, name: string, year: string) => Number(year) < 1972 ? `${name}1972` : whole)
 }
 
 function rulesOf(zone: ICAL.Timezone): Rules {

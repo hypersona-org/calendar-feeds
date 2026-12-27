@@ -10,11 +10,17 @@ export type Rules = (local: Local) => number
 
 export interface Local { year: number, month: number, day: number, hour: number, minute: number, second: number }
 
-const formats = new Map<string, Intl.DateTimeFormat | undefined>()
+/**
+ * The clocks of each zone that was asked for. They outlive the file, so a file may not make them grow: a zone has one
+ * place whatever capitals a file writes it in, and a name that is no zone has none.
+ */
+const formats = new Map<string, Intl.DateTimeFormat>()
 
 function formatOf(zone: string): Intl.DateTimeFormat | undefined {
-  if (!formats.has(zone)) formats.set(zone, makeFormat(zone))
-  return formats.get(zone)
+  const name = zone.toLowerCase()
+  const format = formats.get(name) ?? makeFormat(zone)
+  if (format) formats.set(name, format)
+  return format
 }
 
 function makeFormat(zone: string): Intl.DateTimeFormat | undefined {
@@ -38,7 +44,10 @@ export function zoneNamed(name: string, likely: string): string | undefined {
   const parts = plain.split('/').filter(part => part !== '')
   for (const count of [parts.length, 3, 2]) {
     const zone = parts.slice(-count).join('/')
-    if (count <= parts.length && /^[A-Za-z]+(?:\/[\w+-]+){1,2}$/u.test(zone) && formatOf(zone)) return zone
+    const format = count <= parts.length && /^[A-Za-z]+(?:\/[\w+-]+){1,2}$/u.test(zone) ? formatOf(zone) : undefined
+    // Not every app takes `europe/brussels`, so an odd spelling becomes the platform's. A usual one stays as it is,
+    // because the platform still gives some zones an old name, such as Kiev for Kyiv.
+    if (format) return /^[A-Z][a-z]+(?:[/_][A-Z][a-z]+)+$/u.test(zone) ? zone : format.resolvedOptions().timeZone
   }
   const known: string[] = findIana(plain)
   return known.includes(likely) ? likely : known[0]
