@@ -1,0 +1,25 @@
+# release-please keeps one release pull request open on main, made from the Conventional Commits since the last release.
+# Merging it is the owner's call: it sets the version, writes CHANGELOG.md, tags vX.Y.Z and makes the GitHub release.
+# A release puts nothing online. That is deploy.yml, which the owner starts with the tag.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # For this job only, which runs no code of this repository.
+    permissions:
+      contents: write # the release branch, the tag and the GitHub release
+      pull-requests: write # the release pull request
+    steps:
+      - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
