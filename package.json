@@ -20,7 +20,9 @@
   },
   "dependencies": {
     "hono": "5.0.6",
-    "vue": "3.5.48"
+    "ical.js": "2.2.1",
+    "vue": "3.5.48",
+    "windows-iana": "5.1.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261223.1",

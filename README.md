@@ -8,6 +8,17 @@ Calendar Feeds is one Cloudflare Worker: a [Hono](https://hono.dev) server and a
 
 It is also an example for developers: it shows how a service works on a person's data while that person is away, with a permission they gave and can take back.
 
+### How a calendar file is read
+
+`readCalendar` in `src/server/calendar/read.ts` turns an iCalendar file (RFC 5545) into events.
+
+- A repeating event stays one event with its rule. A cancelled or moved time is in its `exceptions`, by the start it had. A moved or added time is an event of its own, and names that start in `occurrence`.
+- A rule that repeats by the hour or faster is not followed: the event is shown once.
+- Time zones get their IANA name, also from Outlook's names and from rules a file wrote out itself. When nothing says which zone it is, the calendar's own zone is taken, else the person's.
+- Descriptions become plain text. Attendees and organizers are not read: they are other people's addresses.
+- A file that stops halfway is refused, because its missing events would look deleted. An event that cannot be read is counted and skipped.
+- "This and all later times" (`RANGE=THISANDFUTURE`) is read as that one time. `EXRULE`, which RFC 5545 dropped, is not read.
+
 ## Run it
 
 You need Node 24.
