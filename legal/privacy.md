@@ -9,8 +9,8 @@ Calendar Feeds, at calendars.hypersona.org, reads the calendars you follow and w
 
 ## In short
 
-- Your calendars' links and events are kept in your own Hypersona, not here.
-- Here we keep only what the hourly update needs, in the European Union, in a database of your own.
+- Your calendars, their links and their events are kept in your own Hypersona, not here.
+- Here we keep only which personas you connected and how their last update went, in the European Union, in a database of your own.
 - We do not sell it, show ads, build a profile of you or train AI on it.
 - There is no tracking and there are no analytics.
 - You can take the app's access back in Hypersona at any time.
@@ -23,20 +23,26 @@ Thundr CommV, Sint-Lievenslaan 254/103, 9000 Gent, Belgium, company number 0778.
 
 | What | Where | Why | How long |
 | --- | --- | --- | --- |
-| The personas you connected: their name, their address at Hypersona, when you connected them and whether the app still has access | Your database, in the EU | To update the right calendars and to show you your personas | Until you have everything removed, or three months after the access to a persona ended |
-| The calendars you follow: name, folder, colour, website, time zone, when the next update is due, and the result of the last ten | Your database, in the EU | To update each calendar on time and to tell you when one stops working | Until you stop following the calendar, or as long as its persona |
-| Of each event: its address in your Hypersona, when it begins and ends, whether it repeats, and a code made from its name and content that shows whether it changed | Your database, in the EU | To write only what changed, and nothing twice | As long as its calendar, or until the event is gone |
-| When you last signed out, and how many links you opened in the last hour | Your database, in the EU | To end your sessions on every device, and to prevent misuse | Until you have everything removed. The count covers one hour |
-| Who is signed in, encrypted | Two cookies in your browser | To keep you signed in, and to finish signing in safely | 12 hours at most, or until you sign out |
+| Your identifier at Hypersona | The name of your database, in the EU | To find your database when you sign in | As long as your database |
+| The personas you connected: their name, their address at Hypersona, when you connected them, and whether the app still has access or since when not | Your database, in the EU | To update the right personas and to show you which are connected | Until you have everything removed, or 30 days after the access to a persona ended. Your database goes with the last persona |
+| How the updates of each persona go: when the last one was, how often it failed since, and when the next one is due | Your database, in the EU | To update on time, and to try again when something failed | As long as the persona |
+| When you last signed out | Your database, in the EU | To end your sessions on every device | As long as your database |
+| When you opened a link, without which link | Your database, in the EU | To prevent misuse | Until the first update after an hour, a day at most |
+| Your network address, when you sign in | Cloudflare's memory | To stop someone who tries to sign in too often | About a minute |
+| Who is signed in: your identifier at Hypersona, encrypted | Two cookies in your browser | To keep you signed in, and to finish signing in safely | 12 hours at most, or until you sign out |
 | Errors: which kind, when, and a status code. No name, link, event or address of yours | Cloudflare's logs | To repair the app and keep it safe | 7 days |
 
 What was removed can still be in Cloudflare's recovery copy of your database for up to 30 days. We use that copy only to repair a failure.
 
-We need the first four and the cookies to give you the app you asked for (contract, Article 6(1)(b) of the GDPR). Preventing misuse and keeping the error log are our legitimate interest in an app that works and is safe (Article 6(1)(f)).
+We need your identifier, your personas, how their updates go, when you signed out and the cookies to give you the app you asked for (contract, Article 6(1)(b) of the GDPR). Counting links and tries to sign in, and keeping the error log, are our legitimate interest in an app that works and is safe (Article 6(1)(f)).
+
+## What is in your Hypersona
+
+Everything about your calendars is in the persona you chose: each calendar's name, link, folder, colour and time zone, whether it is paused, how its last ten updates went, a note of what the app read last, and the events themselves. It falls under the Hypersona Privacy Policy. You decide there which other apps may see it.
 
 ## What passes through
 
-To update a calendar, the app reads its link from your Hypersona, opens it, and writes the events to your Hypersona. To show you your agenda, it reads the events there. It holds links and events in memory while it works and does not store them. No person at Thundr looks at them.
+To update a calendar, the app reads its link from your Hypersona, opens it, and writes the events to your Hypersona. To show you your calendars and your agenda, it reads them there. It holds them in memory while it works and does not store them. No person at Thundr looks at them.
 
 The app does this also while you are away. You allow that on Hypersona's approval page. It has its own key for it, and keeps no password and no access token of yours.
 
@@ -49,7 +55,7 @@ The app does this also while you are away. You allow that on Hypersona's approva
 ## Your choices and rights
 
 - **Stop following a calendar** in the app. You choose whether its events stay in your Hypersona.
-- **Take the access back** in Hypersona. The app can then no longer read or change anything there, and stops updating.
+- **Take the access back** in Hypersona. The app can then no longer read or change anything there, and stops updating. After 30 days we remove that persona here.
 - **Have everything removed here.** Write to privacy@hypersona.org. What is in your Hypersona stays yours, and you can export or delete it there.
 - You can also ask for a copy, a correction or a limit, or object. We answer within one month.
 - You can complain to the Belgian Data Protection Authority (Gegevensbeschermingsautoriteit), Drukpersstraat 35, 1000 Brussel, or to the authority where you live.
@@ -58,4 +64,4 @@ Calendar Feeds is for people of 16 and over.
 
 ## Changes
 
-When we start to use another company or handle your data differently, we change this notice and tell you before it takes effect.
+When we start to use another company or handle your data differently, we change this notice first. The date and version at the top show which one you read. Earlier versions are in the app's [public source code](https://github.com/hypersona-org/calendar-feeds).

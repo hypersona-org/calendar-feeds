@@ -39,7 +39,7 @@ The source code is public under the Apache License 2.0. That licence covers the 
 
 ## Changes and stopping
 
-The app can change. When we plan to remove something you would clearly miss, or to stop the app, we tell you at least 30 days before. The same holds for a change to these terms that matters.
+The app can change. When we plan to remove something you would clearly miss, or to stop the app, we say so on this page at least 30 days before. The same holds for a change to these terms that matters.
 
 You can stop at any time: stop following your calendars, and take back the app's access in Hypersona.
 
