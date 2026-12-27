@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { CalendarDetails } from '../../../shared/api.ts'
-import { api } from '../lib/api.ts'
+import { api, isOver } from '../lib/api.ts'
 import { many } from '../lib/days.ts'
 import ModalDialog from './ModalDialog.vue'
 import SwitchButton from './SwitchButton.vue'
 
 const props = defineProps<{ calendar: CalendarDetails, persona: string }>()
-const emit = defineEmits<{ close: [], removed: [] }>()
+const emit = defineEmits<{ close: [], removed: [], failed: [error: unknown] }>()
 
 const keep = ref(true)
 const busy = ref(false)
@@ -20,7 +20,8 @@ async function remove(): Promise<void> {
     await api.remove(props.calendar.id, keep.value ? 'keep' : 'delete')
     emit('removed')
   }
-  catch {
+  catch (error) {
+    if (isOver(error)) emit('failed', error)
     failed.value = true
     busy.value = false
   }
@@ -29,7 +30,7 @@ async function remove(): Promise<void> {
 
 <template>
   <ModalDialog :title="`Stop following ${calendar.name}?`" @close="emit('close')">
-    <h2 class="break-words">Stop following {{ calendar.name }}?</h2>
+    <h2>Stop following {{ calendar.name }}?</h2>
     <p class="mt-2 mb-5 text-muted">Calendar Feeds deletes the link and stops updating.</p>
     <div class="tinted flex items-center gap-3 rounded-[20px] px-[19px] py-[17px]" :class="calendar.colour">
       <div class="min-w-0 flex-1">

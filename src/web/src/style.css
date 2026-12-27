@@ -18,15 +18,16 @@
 }
 
 /* A calendar's colour: strong for bars and dots, soft behind words, dark for words. */
-.blue { --c: #2f6bff; --t: #dde7ff; --d: #173a97; --bar: #2f6bff; }
-.orange { --c: #f4752a; --t: #ffe4d1; --d: #863500; --bar: #d6570e; }
+.blue { --c: #2f6bff; --t: #dde7ff; --d: #173a97; --bar: #2c68fd; }
+.orange { --c: #f4752a; --t: #ffe4d1; --d: #863500; --bar: #c84f0b; }
 .pink { --c: #e2467f; --t: #ffdfe9; --d: #8d1546; --bar: #d02f6b; }
 .green { --c: #12a876; --t: #d0f4e4; --d: #065a3e; --bar: #0b8259; }
 .sun { --c: #f3b711; --t: #ffeeb5; --d: #674800; --bar: #8a6100; }
 .grey { --c: #93a3b3; --t: #e8eef3; --d: #4d6074; --bar: #4d6074; }
 
 @layer base {
-  body { @apply min-h-screen font-text text-base text-ink antialiased; line-height: 1.45; background: linear-gradient(#dcedfa, #f3f9fd 420px, #fbfdff 900px); }
+  body { @apply min-h-screen font-text text-base text-ink antialiased; line-height: 1.45; overflow-wrap: break-word; background: linear-gradient(#dcedfa, #f3f9fd 420px, #fbfdff 900px); }
+  h1, h2, h3, b { overflow-wrap: anywhere; }
   h1, h2, h3 { @apply font-head font-bold; letter-spacing: -.025em; line-height: 1.08; }
   h1 { font-size: 35px; @variant sm { font-size: 44px; } }
   h2 { font-size: 27px; }
@@ -42,7 +43,7 @@
   .number { @apply font-head font-bold; letter-spacing: -.025em; line-height: 1.08; }
   .label { @apply text-[15px] font-[650]; padding: 18px 0 8px; @variant sm { padding: 22px 0 9px; } }
 
-  .btn { @apply inline-flex h-[46px] items-center justify-center gap-[9px] rounded-full px-5 font-[650] whitespace-nowrap; }
+  .btn { @apply inline-flex h-[46px] max-w-full items-center justify-center gap-[9px] rounded-full px-5 font-[650] whitespace-nowrap; }
   .btn:disabled { @apply cursor-default opacity-60; }
   .btn-main { @apply bg-ink text-white; }
   .btn-quiet { @apply bg-white; box-shadow: inset 0 0 0 1.5px var(--color-line); }

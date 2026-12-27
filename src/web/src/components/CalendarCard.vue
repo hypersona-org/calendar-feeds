@@ -20,7 +20,7 @@ const status = computed(() => {
 
 <template>
   <article class="tinted relative flex flex-col rounded-[26px] p-[18px] sm:min-h-[206px] sm:p-5" :class="[quiet ? 'grey' : calendar.colour, added ? 'shadow-[0_0_0_4px_#fff,0_0_0_7px_var(--c)]' : '']">
-    <div class="grid grid-cols-[34px_1fr_auto] items-center gap-x-3">
+    <div class="grid grid-cols-[34px_minmax(0,1fr)_auto] items-center gap-x-3">
       <SourceMark :source="calendar.source" />
       <div class="min-w-0 sm:col-span-3 sm:row-start-2 sm:mt-3.5">
         <h3 class="truncate sm:text-[22px]">

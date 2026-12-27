@@ -8,7 +8,7 @@ import DetailScreen from './components/DetailScreen.vue'
 import EmptyScreen from './components/EmptyScreen.vue'
 import HomeScreen from './components/HomeScreen.vue'
 import LandingScreen from './components/LandingScreen.vue'
-import { api, SignedOut } from './lib/api.ts'
+import { api, NotFound, SignedOut } from './lib/api.ts'
 import { SOURCES } from './lib/sources.ts'
 import { useNow } from './lib/screen.ts'
 
@@ -29,12 +29,15 @@ async function load(): Promise<void> {
     state.value = 'ready'
   }
   catch (error) {
-    failed(error)
+    state.value = error instanceof SignedOut ? 'signed_out' : 'failed'
   }
 }
 
 function failed(error: unknown): void {
-  state.value = error instanceof SignedOut ? 'signed_out' : 'failed'
+  adding.value = undefined
+  // A calendar that was removed on another device, or an old bookmark.
+  if (error instanceof NotFound) void wasRemoved()
+  else state.value = error instanceof SignedOut ? 'signed_out' : 'failed'
 }
 
 function go(to: string): void {
@@ -112,6 +115,6 @@ onScopeDispose(() => removeEventListener('popstate', moved))
     <span v-else class="sr-only" role="status">Loading</span>
     <span class="flex-1" />
     <AppFoot />
-    <AddDialog v-if="adding" :personas="connected" :taken="home!.calendars.map(({ colour }) => colour)" :now="now" :start="adding" @close="adding = undefined" @added="wasAdded" />
+    <AddDialog v-if="adding" :personas="connected" :taken="home!.calendars.map(({ colour }) => colour)" :now="now" :start="adding" @close="adding = undefined" @added="wasAdded" @failed="failed" />
   </div>
 </template>

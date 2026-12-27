@@ -32,12 +32,12 @@ const calendars: Calendar[] = exampleCalendars(props.now)
       <div class="grid grid-cols-2 gap-2.5">
         <div v-for="one in PLACES" :key="one.name" class="flex h-[62px] items-center gap-[9px] rounded-[20px] bg-(--bar) px-3 text-[15px] leading-tight font-[650] text-white" :class="one.colour"><SourceMark :source="one.source" />{{ one.name }}</div>
       </div>
-      <svg viewBox="0 0 358 74" class="-mt-0.5 -mb-1.5 h-auto! w-full!" fill="none" stroke-width="13"><path d="M50 0C50 48 122 26 122 74" stroke="#d6570e" /><path d="M130 0C130 40 160 34 160 74" stroke="#2f6bff" /><path d="M228 0C228 40 198 34 198 74" stroke="#d02f6b" /><path d="M308 0C308 48 236 26 236 74" stroke="#0b8259" /></svg>
+      <svg viewBox="0 0 358 74" class="-mt-0.5 -mb-1.5 h-auto! w-full!" fill="none" stroke-width="13"><path d="M50 0C50 48 122 26 122 74" stroke="#c84f0b" /><path d="M130 0C130 40 160 34 160 74" stroke="#2c68fd" /><path d="M228 0C228 40 198 34 198 74" stroke="#d02f6b" /><path d="M308 0C308 48 236 26 236 74" stroke="#0b8259" /></svg>
       <div class="relative"><ComingDays :calendars="calendars" :now="now" example /></div>
     </div>
     <div v-else class="mx-auto mt-11 max-w-[1120px] overflow-x-clip px-4" aria-hidden="true">
       <div class="relative h-[400px] w-[1088px]">
-        <svg viewBox="0 0 1088 400" class="absolute inset-0 h-[400px]! w-[1088px]!" fill="none" stroke-width="16"><path d="M220 45C330 45 300 158 410 158" stroke="#2f6bff" /><path d="M220 148C320 148 310 186 410 186" stroke="#d02f6b" /><path d="M220 252C320 252 310 214 410 214" stroke="#d6570e" /><path d="M220 355C330 355 300 242 410 242" stroke="#0b8259" /></svg>
+        <svg viewBox="0 0 1088 400" class="absolute inset-0 h-[400px]! w-[1088px]!" fill="none" stroke-width="16"><path d="M220 45C330 45 300 158 410 158" stroke="#2c68fd" /><path d="M220 148C320 148 310 186 410 186" stroke="#d02f6b" /><path d="M220 252C320 252 310 214 410 214" stroke="#c84f0b" /><path d="M220 355C330 355 300 242 410 242" stroke="#0b8259" /></svg>
         <div class="absolute inset-y-2 left-0 grid w-[236px] content-between">
           <div v-for="one in PLACES" :key="one.name" class="flex h-[74px] items-center gap-3 rounded-3xl bg-(--bar) px-4 leading-tight font-[650] text-white" :class="one.colour"><SourceMark :source="one.source" /><span>{{ one.name }}<small class="block text-[13.5px] font-medium">{{ one.place }}</small></span></div>
         </div>
@@ -48,9 +48,9 @@ const calendars: Calendar[] = exampleCalendars(props.now)
       </div>
     </div>
 
-    <ol class="mx-auto mt-9 grid max-w-[1120px] gap-3.5 px-4 mb-6 sm:mt-[72px] sm:mb-12 sm:grid-cols-3 sm:gap-5 [&>li]:rounded-[28px] [&>li]:bg-white [&>li]:px-6 [&>li]:pt-6 [&>li]:pb-[26px] [&>li]:shadow-[0_14px_40px_rgb(12_35_64/.06)] [&_p]:mt-[5px] [&_p]:text-muted">
+    <ol class="mx-auto mt-9 grid max-w-[1120px] grid-cols-[minmax(0,1fr)] gap-3.5 px-4 mb-6 sm:mt-[72px] sm:mb-12 sm:grid-cols-3 sm:gap-5 [&>li]:rounded-[28px] [&>li]:bg-white [&>li]:px-6 [&>li]:pt-6 [&>li]:pb-[26px] [&>li]:shadow-[0_14px_40px_rgb(12_35_64/.06)] [&_p]:mt-[5px] [&_p]:text-muted">
       <li>
-        <div class="mb-[18px] grid content-center sm:h-[124px]" aria-hidden="true"><div class="flex h-14 items-center gap-[13px] rounded-[17px] border-[2.5px] border-ink px-5 text-[15px]"><Link /><span class="truncate">webcal://school.example/agenda</span></div></div>
+        <div class="mb-[18px] grid content-center sm:h-[124px]" aria-hidden="true"><div class="flex h-14 min-w-0 items-center gap-[13px] rounded-[17px] border-[2.5px] border-ink px-5 text-[15px]"><Link /><span class="truncate">webcal://school.example/agenda</span></div></div>
         <h3>Paste a link</h3>
         <p>We show you where to find it, for Google, Outlook, Apple and others.</p>
       </li>

@@ -3,12 +3,19 @@ import type { CalendarDetails, Folder, Home, LinkProblem, Look, NewCalendar } fr
 /** Nobody is signed in (any more). */
 export class SignedOut extends Error {}
 
+/** What was asked for is not there (any more). */
+export class NotFound extends Error {}
+
+/** Whether trying again can't help: the session has ended, or the calendar was removed. */
+export const isOver = (error: unknown): boolean => error instanceof SignedOut || error instanceof NotFound
+
 async function ask<T>(method: string, path: string, body?: unknown): Promise<T> {
   const answer = await fetch(`/api${path}`, {
     method,
     ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   })
   if (answer.status === 401) throw new SignedOut()
+  if (answer.status === 404) throw new NotFound()
   if (!answer.ok) throw new Error(`${method} ${answer.status}`)
   return await (answer.status === 204 ? undefined : answer.json()) as T
 }

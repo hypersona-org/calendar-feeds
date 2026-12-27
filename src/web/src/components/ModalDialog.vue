@@ -14,7 +14,7 @@ onMounted(() => dialog.value?.showModal())
   <dialog
     ref="dialog"
     :aria-label="title"
-    class="mx-0 mt-auto mb-0 max-h-[94dvh] w-full max-w-none overflow-y-auto rounded-t-[30px] bg-white text-ink shadow-[0_30px_90px_rgb(12_35_64/.35)] backdrop:bg-[rgb(12_35_64/.42)] sm:m-auto sm:rounded-[32px]"
+    class="mx-0 mt-auto mb-0 max-h-[94dvh] w-full max-w-full overflow-y-auto rounded-t-[30px] bg-white text-ink shadow-[0_30px_90px_rgb(12_35_64/.35)] backdrop:bg-[rgb(12_35_64/.42)] sm:m-auto sm:max-w-[calc(100%-2rem)] sm:rounded-[32px]"
     :class="[wide ? 'sm:w-[920px]' : 'sm:w-[640px]', bare ? '' : 'px-5 pt-7 pb-6 sm:px-9 sm:py-[34px]']"
     @cancel.prevent="emit('close')"
     @click.self="emit('close')"

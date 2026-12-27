@@ -1,5 +1,6 @@
 import type { Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { Calendar } from '../../src/shared/api.ts'
 import { AGENDA, BROKEN, DETAILS, EMPTY, FOLDERS, FOUND, HOME, PERSONAS, PROBLEMS, TRIPS } from './family.ts'
 import { openSite, SIZES, visit, type Answers, type Site, type Visit } from './site.ts'
 
@@ -208,6 +209,40 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     expect(sent(shown)).toEqual([['POST', '/sign-out']])
   })
 
+  it('says that a failure is its own, and not the link’s', async () => {
+    const answers: Answers = { 'GET /home': HOME, 'GET /calendars/c1': DETAILS, 'POST /look': 500, 'POST /calendars/c1/update': 500 }
+    const shown = await open(answers)
+    await paste(shown.page, LINK)
+    await shown.page.getByText('Something went wrong on our side').waitFor()
+    await button(shown.page, 'Close').click()
+    await shown.page.getByRole('link', { name: AGENDA.name }).click()
+    await button(shown.page, 'Update now').click()
+    await shown.page.getByText('That did not work. Try again in a moment.').waitFor()
+    await shown.page.getByText('212 events, updated 12 minutes ago').waitFor()
+    await isSound(shown)
+  })
+
+  it('leads to the first page when the session ended, whatever the person was doing', async () => {
+    const answers: Answers = { 'GET /home': HOME, 'GET /calendars/c1': DETAILS, 'POST /look': 401, 'POST /calendars': 401, 'DELETE /calendars/c1?events=keep': 401 }
+    const looking = await open(answers)
+    await paste(looking.page, LINK)
+    await heading(looking.page, 'Every calendar you have').waitFor()
+    const adding = await open({ ...answers, 'POST /look': { found: FOUND } })
+    await paste(adding.page, LINK)
+    await button(adding.page, 'Add to Personal').click()
+    await heading(adding.page, 'Every calendar you have').waitFor()
+    const removing = await open(answers, '/calendars/c1')
+    await button(removing.page, 'Remove this calendar').click()
+    await button(removing.page, 'Remove').last().click()
+    await heading(removing.page, 'Every calendar you have').waitFor()
+  })
+
+  it('leads to the overview when a calendar is not there any more', async () => {
+    const shown = await open({ 'GET /home': HOME, 'GET /calendars/c1': 404 }, '/calendars/c1')
+    await heading(shown.page, 'Shared family').waitFor()
+    expect(new URL(shown.page.url()).pathname).toBe('/')
+  })
+
   it('says when it can’t be reached, and tries again', async () => {
     const answers: Answers = { 'GET /home': 500 }
     const shown = await open(answers)
@@ -218,3 +253,60 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     expect(await heading(shown.page, 'We can’t reach your calendars').count()).toBe(0)
   })
 })
+
+describe.concurrent('with an email address as every name', () => {
+  // The name Google gives someone's own calendar: long, and with no place to break it.
+  const NAME = 'noor.vandenbroucke1984@mail.example'
+  const named = <C extends Calendar>(calendar: C): C => ({ ...calendar, name: NAME, folder: NAME, coming: calendar.coming.map(event => ({ ...event, title: NAME })), ...(calendar.next ? { next: { ...calendar.next, title: NAME } } : {}) })
+  const everywhere: Answers = {
+    'GET /home': { personas: PROBLEMS.personas.map(persona => ({ ...persona, name: NAME })), calendars: PROBLEMS.calendars.map(named) },
+    'GET /calendars/c1': named(DETAILS),
+    'GET /calendars/c2': named(BROKEN),
+    'POST /look': { found: { ...FOUND, name: NAME, source: 'web', site: `${NAME.replace('@', '.')}`, next: FOUND.next.map(event => ({ ...event, title: NAME })) } },
+    'GET /personas/p1/folders': [...FOLDERS, { id: 'f9', name: NAME }],
+  }
+  const add = (page: Page) => button(page, 'Add a calendar').first().click()
+  const find = async (page: Page) => {
+    await add(page)
+    await page.getByLabel('The calendar’s link').fill(LINK)
+    await page.keyboard.press('Enter')
+    await button(page, /^Add to/u).waitFor()
+  }
+  const screens: [string, Answers, string, (page: Page) => Promise<unknown>][] = [
+    ['first page', { 'GET /home': 401 }, '/', page => heading(page, 'Every calendar you have').waitFor()],
+    ['start', { 'GET /home': EMPTY }, '/', page => heading(page, 'Which calendar comes first?').waitFor()],
+    ['overview', everywhere, '/', page => button(page, 'Add new link').waitFor()],
+    ['calendar', everywhere, '/calendars/c1', page => button(page, 'Update now').waitFor()],
+    ['calendar with a broken link', everywhere, '/calendars/c2', page => heading(page, 'This link stopped working').waitFor()],
+    ['dialog to stop', everywhere, '/calendars/c1', page => button(page, 'Remove this calendar').click()],
+    ['dialog to add', everywhere, '/', add],
+    ['steps to find a link', everywhere, '/?add=google', page => page.getByRole('dialog').waitFor()],
+    ['calendar that was found', everywhere, '/', find],
+    ['list of folders', everywhere, '/', async (page) => {
+      await find(page)
+      await page.getByRole('button', { expanded: false }).click()
+    }],
+  ]
+
+  it.each(screens)('fits the %s on every width', async (_, answers, path, act) => {
+    const { page } = await visit(site, 'phone', answers, path)
+    await act(page)
+    for (const width of [320, 390, 601, 640, 768, 1024]) {
+      await page.setViewportSize({ width, height: 800 })
+      await expect.poll(() => page.evaluate(sticksOut), { message: `at ${width}` }).toEqual([])
+    }
+  })
+})
+
+/** Runs in the page: the words, fields and buttons that are partly outside the window or their dialog. */
+function sticksOut(): string[] {
+  const dialog = document.querySelector('dialog[open]')
+  const all = [...(dialog ?? document.body).querySelectorAll('button, a, input, label, h1, h2, h3, b, p, span, time')]
+  const wide = [document.documentElement, ...dialog ? [dialog] : []].filter(one => one.scrollWidth > one.clientWidth).map(one => one.tagName)
+  const out = all.filter((one) => {
+    const { left, right, width } = one.getBoundingClientRect()
+    // A drawing may run off its edge, and a name that is cut off ends in dots.
+    return width > 1 && (left < 0 || right > innerWidth) && !one.closest('[aria-hidden]') && !one.parentElement!.closest('.truncate')
+  })
+  return [...wide, ...out.map(one => `${one.tagName} ${one.textContent}`)]
+}

@@ -2,7 +2,7 @@
 import { ArrowLeft, ArrowUpRight, LockKeyhole, RefreshCw } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import type { CalendarDetails, LinkProblem, Persona } from '../../../shared/api.ts'
-import { api } from '../lib/api.ts'
+import { api, isOver } from '../lib/api.ts'
 import { dateTile, isComing, lastUpdatedWords, many, momentWords, timeWords, updatedWords } from '../lib/days.ts'
 import { PAGE_INSTEAD, pageInstead, placeOf, PROBLEMS, updateWords } from '../lib/sources.ts'
 import NoticeBar from './NoticeBar.vue'
@@ -23,6 +23,8 @@ const replacing = ref(false)
 const link = ref('')
 const looking = ref(false)
 const problem = ref<LinkProblem>()
+/** The last thing the person asked for did not work. */
+const failed = ref(false)
 
 const persona = computed(() => props.personas.find(({ id }) => id === calendar.value?.persona)?.name ?? '')
 const broken = computed(() => calendar.value?.state === 'needs_link')
@@ -66,11 +68,14 @@ async function load(): Promise<void> {
 }
 
 async function change(work: () => Promise<unknown>): Promise<void> {
+  failed.value = false
   try {
     await work()
   }
   catch (error) {
-    emit('failed', error)
+    if (isOver(error)) return emit('failed', error)
+    failed.value = true
+    return
   }
   await load()
   emit('changed')
@@ -102,21 +107,23 @@ async function replace(text: string): Promise<void> {
       <div class="tinted flex flex-col gap-6 rounded-[28px] px-5 py-[22px] sm:flex-row sm:items-end sm:rounded-[32px] sm:px-9 sm:py-8" :class="calendar.state === 'paused' ? 'grey' : calendar.colour">
         <div class="min-w-0 flex-1">
           <SourceMark :source="calendar.source" />
-          <h1 class="mt-[18px] break-words">{{ calendar.name }}</h1>
+          <h1 class="mt-[18px]">{{ calendar.name }}</h1>
           <div class="mt-[7px] font-[550]">{{ status }}</div>
         </div>
         <button v-if="calendar.state === 'following'" type="button" class="btn bg-white" :disabled="updating" @click="updateNow"><RefreshCw :class="updating ? 'motion-safe:animate-spin' : ''" />{{ updating ? 'Updating…' : 'Update now' }}</button>
       </div>
+
+      <p v-if="failed" class="mx-1 mt-4 font-[550] text-bad" role="alert">That did not work. Try again in a moment.</p>
 
       <section v-if="broken || replacing" class="card mt-[22px] px-[18px] py-[22px] sm:px-8 sm:py-7">
         <h2>{{ broken ? 'This link stopped working' : 'Paste the new link' }}</h2>
         <p class="mt-[7px] mb-[18px] text-muted"><template v-if="broken">{{ gone ? `${place} says the calendar is gone. Copy the new link there` : `Copy the new link at ${place}` }} and paste it here. </template>Your events stay as they are.</p>
         <PasteField v-model="link" :busy="looking" :wrong="wrong !== undefined" :focus="replacing" @done="replace" />
         <NoticeBar v-if="wrong" :title="wrong[0]" :text="wrong[1]" class="mt-3.5" />
-        <a v-if="broken && calendar.source === 'web'" :href="`https://${calendar.site}`" target="_blank" rel="noopener noreferrer" class="mt-4 inline-flex items-center gap-[7px] font-[650] text-go">Open {{ calendar.site }} <ArrowUpRight /></a>
+        <a v-if="broken && calendar.source === 'web'" :href="`https://${calendar.site}`" target="_blank" rel="noopener noreferrer" class="mt-4 inline-flex items-center gap-[7px] font-[650] wrap-anywhere text-go">Open {{ calendar.site }} <ArrowUpRight /></a>
       </section>
 
-      <div class="mt-4 grid items-start gap-4 sm:mt-[22px] sm:grid-cols-[1.15fr_1fr] sm:gap-[22px]">
+      <div class="mt-4 grid items-start gap-4 sm:mt-[22px] grid-cols-[minmax(0,1fr)] sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] sm:gap-[22px]">
         <section class="card px-[18px] pt-5 pb-3.5 sm:px-[26px]">
           <h3 class="mb-1.5">Next</h3>
           <div v-for="(event, index) in next" :key="index" class="flex gap-[18px] py-3" :class="index > 0 ? 'border-t border-line' : ''">
@@ -126,7 +133,7 @@ async function replace(text: string): Promise<void> {
           <p v-if="next.length === 0" class="pb-3 text-muted">Nothing planned.</p>
         </section>
 
-        <div class="grid gap-4 sm:gap-[22px]">
+        <div class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:gap-[22px]">
           <section class="card divide-y divide-line [&>div]:flex [&>div]:items-center [&>div]:gap-3.5 [&>div]:px-[18px] [&>div]:py-[15px] sm:[&>div]:px-[22px] sm:[&>div]:py-[17px]">
             <div v-if="calendar.state !== 'waiting'">
               <div class="min-w-0 flex-1"><b class="font-bold">Keep up to date</b><div class="text-sm text-muted">Every hour, also while you’re away</div></div>
@@ -155,7 +162,7 @@ async function replace(text: string): Promise<void> {
         <span class="flex-1 text-sm text-muted">To change an event, change it {{ calendar.source === 'web' ? `at ${place}` : `in ${place}` }}. It follows here within the hour.</span>
         <button type="button" class="font-bold text-bad" @click="removing = true">Remove this calendar</button>
       </div>
-      <RemoveDialog v-if="removing" :calendar="calendar" :persona="persona" @close="removing = false" @removed="emit('removed')" />
+      <RemoveDialog v-if="removing" :calendar="calendar" :persona="persona" @close="removing = false" @removed="emit('removed')" @failed="emit('failed', $event)" />
     </template>
   </main>
 </template>

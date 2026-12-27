@@ -2,7 +2,7 @@
 import { Check, ChevronDown, Folder as FolderIcon, FolderPlus } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { COLOURS, type Colour, type Folder, type Found, type NewCalendar, type Persona } from '../../../shared/api.ts'
-import { api } from '../lib/api.ts'
+import { api, isOver } from '../lib/api.ts'
 import { dateTile, daysWords, howMany } from '../lib/days.ts'
 import { SOURCE_NAMES } from '../lib/sources.ts'
 import { usePhone } from '../lib/screen.ts'
@@ -10,7 +10,7 @@ import PersonaMark from './PersonaMark.vue'
 import SourceMark from './SourceMark.vue'
 
 const props = defineProps<{ found: Found, link: string, personas: Persona[], taken: Colour[], now: Date }>()
-const emit = defineEmits<{ back: [], added: [id: string] }>()
+const emit = defineEmits<{ back: [], added: [id: string], failed: [error: unknown] }>()
 
 const phone = usePhone()
 const name = computed(() => props.found.name ?? props.found.site)
@@ -51,7 +51,8 @@ async function add(): Promise<void> {
   try {
     emit('added', (await api.add(calendar)).id)
   }
-  catch {
+  catch (error) {
+    if (isOver(error)) emit('failed', error)
     failed.value = true
     busy.value = false
   }
@@ -59,10 +60,10 @@ async function add(): Promise<void> {
 </script>
 
 <template>
-  <div class="grid sm:grid-cols-[400px_1fr]">
+  <div class="grid grid-cols-[minmax(0,1fr)] sm:grid-cols-[minmax(0,10fr)_minmax(0,13fr)]">
     <section class="tinted px-5 pt-[26px] pb-[22px] sm:px-8 sm:py-[34px]" :class="colour">
-      <div class="flex items-center gap-3 font-[650]"><SourceMark :source="found.source" />{{ found.source === 'web' ? found.site : `${SOURCE_NAMES[found.source]} calendar` }}</div>
-      <h2 class="mt-3.5 mb-[5px] text-[31px] break-words sm:mt-[18px] sm:text-[35px]">{{ name }}</h2>
+      <div class="flex items-center gap-3 font-[650]"><SourceMark :source="found.source" /><span class="min-w-0 truncate">{{ found.source === 'web' ? found.site : `${SOURCE_NAMES[found.source]} calendar` }}</span></div>
+      <h2 class="mt-3.5 mb-[5px] text-[31px] sm:mt-[18px] sm:text-[35px]">{{ name }}</h2>
       <p class="mb-[18px] font-[550]">{{ howMany(found, now) }}</p>
       <div v-for="(event, index) in shown" :key="index" class="mt-[9px] flex items-center gap-[15px] rounded-[17px] bg-white px-[15px] py-[11px] text-ink">
         <div class="w-[42px] flex-none text-center text-[13px] leading-[1.1] font-semibold text-(--d)"><b class="number block text-[25px] leading-none">{{ dateTile(event).day }}</b>{{ dateTile(event).month }}</div>
@@ -75,7 +76,7 @@ async function add(): Promise<void> {
       <h2 class="text-2xl max-sm:sr-only">Is this the one?</h2>
       <p class="mt-1 text-muted max-sm:sr-only">Choose where it goes.</p>
 
-      <fieldset>
+      <fieldset class="min-w-0">
         <legend class="label">Persona</legend>
         <div class="grid grid-cols-2 gap-2.5">
           <label v-for="one in personas" :key="one.id" class="choice relative min-w-0">
@@ -89,7 +90,7 @@ async function add(): Promise<void> {
       <button type="button" class="flex h-[52px] w-full items-center gap-[11px] rounded-[17px] bg-white px-[15px] font-[550]" :class="choosing ? 'shadow-[inset_0_0_0_2.5px_var(--color-ink)]' : 'shadow-[inset_0_0_0_1.5px_var(--color-line)]'" :aria-expanded="choosing" @click="choosing = !choosing">
         <FolderIcon /><span class="min-w-0 truncate">{{ folderName }}</span><span v-if="folder === ''" class="flex-none font-medium text-muted">new folder</span><span class="flex-1" /><ChevronDown />
       </button>
-      <fieldset v-if="choosing" class="mt-[7px] max-h-[230px] overflow-y-auto rounded-[20px] bg-white p-[7px] shadow-[0_0_0_1px_var(--color-line),0_20px_50px_rgb(12_35_64/.18)]">
+      <fieldset v-if="choosing" class="mt-[7px] max-h-[230px] min-w-0 overflow-y-auto rounded-[20px] bg-white p-[7px] shadow-[0_0_0_1px_var(--color-line),0_20px_50px_rgb(12_35_64/.18)]">
         <legend class="sr-only">Folder</legend>
         <label v-for="one in [...folders, { id: '', name: `New folder “${name}”` }]" :key="one.id" class="relative flex items-center gap-3 rounded-[13px] px-3 py-2.5 has-checked:bg-soft has-checked:font-[650] has-focus-visible:outline-3 has-focus-visible:outline-[#2f6bff]" :class="one.id === '' ? 'font-[650]' : ''" @click="choose(one.id, $event)">
           <input v-model="folder" type="radio" name="folder" :value="one.id" class="sr-only" @keydown.enter.prevent="choosing = false">
@@ -97,7 +98,7 @@ async function add(): Promise<void> {
         </label>
       </fieldset>
 
-      <fieldset v-else>
+      <fieldset v-else class="min-w-0">
         <legend class="label">Colour</legend>
         <div class="flex gap-3">
           <label v-for="one in COLOURS" :key="one" class="relative size-[30px] rounded-full bg-(--c) has-checked:shadow-[0_0_0_3px_#fff,0_0_0_5.5px_var(--color-ink)] has-focus-visible:outline-3 has-focus-visible:outline-offset-6 has-focus-visible:outline-[#2f6bff]" :class="one">

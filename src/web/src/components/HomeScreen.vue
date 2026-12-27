@@ -38,20 +38,20 @@ function names(calendars: Calendar[]): string {
 </script>
 
 <template>
-  <main class="mx-auto max-w-[1200px] px-4 pt-3 pb-7 sm:px-10 sm:pt-[22px] sm:pb-10">
+  <main class="mx-auto w-full max-w-[1200px] px-4 pt-3 pb-7 sm:px-10 sm:pt-[22px] sm:pb-10">
     <div v-if="isNew" class="mb-5 flex flex-wrap items-center gap-3.5 rounded-[22px] bg-ink py-[13px] pr-3.5 pl-[18px] text-white" role="status">
       <span class="grid size-[34px] flex-none place-items-center rounded-[11px] bg-(--c) text-ink" :class="isNew.colour"><Check /></span>
       <div class="min-w-0 flex-1 basis-[200px]"><b class="font-bold">{{ isNew.name }} is in your {{ nameOf(isNew.persona) }} persona</b><div class="text-sm opacity-80">From now on it updates every hour, also while you’re away.</div></div>
       <a :href="CHRONICLE" class="btn h-[42px] bg-white/16 max-sm:w-full">See it in Chronicle <ArrowUpRight /></a>
     </div>
-    <div v-if="broken.length || lost.length" class="mb-6 grid gap-3">
+    <div v-if="broken.length || lost.length" class="mb-6 grid grid-cols-[minmax(0,1fr)] gap-3">
       <NoticeBar v-for="calendar in broken" :key="calendar.id" :title="`${calendar.name} needs a new link`" :text="`${calendar.updated ? `The old link stopped working on ${dateWords(calendar.updated)}.` : 'The old link stopped working.'} Your events are still here.`">
         <template #icon><Unlink /></template>
         <button type="button" class="btn btn-main max-sm:w-full" @click="emit('open', calendar.id)">Add new link</button>
       </NoticeBar>
       <NoticeBar v-for="{ persona, calendars } in lost" :key="persona.id" :title="`${persona.name} is no longer connected`" :text="names(calendars)">
         <template #icon><House /></template>
-        <a :href="connectAddress(persona.id)" class="btn btn-main max-sm:w-full">Connect {{ persona.name }}</a>
+        <a :href="connectAddress(persona.id)" class="btn btn-main max-sm:w-full"><span class="truncate">Connect {{ persona.name }}</span></a>
       </NoticeBar>
     </div>
 
@@ -61,9 +61,9 @@ function names(calendars: Calendar[]): string {
 
     <section v-for="({ persona, calendars }, index) in groups" :key="persona.id">
       <h2 class="mx-1 mt-7 mb-3 flex items-center gap-2.5 text-[21px] tracking-[-.015em] sm:mt-[34px] sm:mb-3.5">
-        <PersonaMark :name="persona.name" />{{ persona.name }}<span v-if="!persona.connected" class="font-text text-[15px] font-medium tracking-normal text-muted">Not connected</span>
+        <PersonaMark :name="persona.name" /><span class="min-w-0">{{ persona.name }}</span><span v-if="!persona.connected" class="font-text text-[15px] font-medium tracking-normal whitespace-nowrap text-muted">Not connected</span>
       </h2>
-      <div class="grid gap-3 sm:grid-cols-2 sm:gap-[18px] lg:grid-cols-3">
+      <div class="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2 sm:gap-[18px] lg:grid-cols-3">
         <CalendarCard v-for="calendar in calendars" :key="calendar.id" :calendar="calendar" :persona="persona.name" :now="now" :added="calendar.id === added" @open="emit('open', calendar.id)" @resume="emit('resume', calendar.id)" />
         <button v-if="canAdd && index === groups.length - 1" type="button" class="grid min-h-[120px] place-items-center rounded-[26px] border-[2.5px] border-dashed border-[#b5cbdd] p-[18px] text-center font-[650] sm:min-h-[206px]" @click="emit('add')">
           <span><span class="mx-auto mb-3 grid size-12 place-items-center rounded-full bg-ink text-white"><Plus /></span>Add a calendar</span>
