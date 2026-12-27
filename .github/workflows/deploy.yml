@@ -1,0 +1,70 @@
+# Puts a release online: the Worker and its page, at the address in wrangler.jsonc. Only the owner starts it, by hand and
+# with the tag of a release, so what runs is always a commit of main that CHANGELOG.md describes. To go back, start it
+# with an older tag.
+#
+# The secrets are in the environment `production`, which only main can use and where the owner approves each run. A pull
+# request never gets near them. README "Put it online" says what they are.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to put online, vX.Y.Z
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - name: Check how the tag is written
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::The tag has to be vX.Y.Z"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+          # Everything, to compare the tag with main.
+          fetch-depth: 0
+      - name: Check that it is a release of main
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          git merge-base --is-ancestor HEAD origin/main || { echo "::error::$TAG is not on main"; exit 1; }
+          [[ "$TAG" == "v$(jq -r .version package.json)" ]] || { echo "::error::$TAG is not the version in package.json"; exit 1; }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.20.0
+      # No cache: what is put online is installed from the lockfile, not from what another run left behind.
+      - run: npm ci --ignore-scripts
+      - run: npx vite build
+      # wrangler reads the app's secrets from a file that only this user can read, so none is on a command line.
+      - name: Put it online
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          COOKIE_KEY: ${{ secrets.COOKIE_KEY }}
+          SERVICE_KEY: ${{ secrets.SERVICE_KEY }}
+        run: |
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID COOKIE_KEY SERVICE_KEY; do
+            [[ -n "${!name}" ]] || { echo "::error::$name is not set in the environment production"; exit 1; }
+          done
+          umask 077
+          file="$RUNNER_TEMP/secrets.json"
+          trap 'rm -f "$file"' EXIT
+          jq -n '{ COOKIE_KEY: env.COOKIE_KEY, SERVICE_KEY: env.SERVICE_KEY }' > "$file"
+          npx wrangler deploy --secrets-file "$file"
+      - name: See that it answers
+        run: curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 10 https://calendars.hypersona.org/healthz
