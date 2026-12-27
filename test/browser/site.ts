@@ -13,7 +13,8 @@ const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.j
 const app = createApp({
   async fetch(request) {
     const path = normalize(new URL(request.url).pathname)
-    const file = extname(path) in TYPES ? path : '/index.html'
+    // As Cloudflare does: a page without its .html.
+    const file = path.startsWith('/legal/') ? `${path}.html` : extname(path) in TYPES ? path : '/index.html'
     return new Response(new Uint8Array(await readFile(join(DIST, file))), { headers: { 'Content-Type': TYPES[extname(file)]! } })
   },
 })
