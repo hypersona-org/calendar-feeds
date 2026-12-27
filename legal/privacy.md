@@ -56,7 +56,7 @@ The app does this also while you are away. You allow that on Hypersona's approva
 
 - **Stop following a calendar** in the app. You choose whether its events stay in your Hypersona.
 - **Take the access back** in Hypersona. The app can then no longer read or change anything there, and stops updating. After 30 days we remove that persona here.
-- **Have everything removed here.** Write to privacy@hypersona.org. What is in your Hypersona stays yours, and you can export or delete it there.
+- **Have everything removed here.** Take the access of every persona back in Hypersona, and your database is gone after 30 days. To have it done sooner, write to privacy@hypersona.org. What is in your Hypersona stays yours, and you can export or delete it there.
 - You can also ask for a copy, a correction or a limit, or object. We answer within one month.
 - You can complain to the Belgian Data Protection Authority (Gegevensbeschermingsautoriteit), Drukpersstraat 35, 1000 Brussel, or to the authority where you live.
 
