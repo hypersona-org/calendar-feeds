@@ -400,6 +400,41 @@ describe('the person’s permission', () => {
     expect(world.opened).toEqual([])
     expect(names()).toHaveLength(3)
   })
+
+  it('goes on by itself when Hypersona said no by mistake', async () => {
+    await page.add(LINK)
+    world.hypersona.allowed.delete(family)
+    await world.pass(2 * HOUR)
+    expect((await page.home()).personas).toMatchObject([{ connected: false }])
+    world.hypersona.allowed.add(family)
+    world.web.set(LINK, file(...NEXT, 'party 2027-01-20T20:00'))
+    await world.pass(DAY + HOUR)
+    expect((await page.home()).personas).toMatchObject([{ connected: true }])
+    expect(names()).toContain('party')
+  })
+
+  it('removes a persona after three months without permission, and nothing in Hypersona', async () => {
+    world.hypersona.visitor = NOOR_AT_WORK
+    await noor.connect(world.hypersona, '/auth/connect')
+    const [first, second] = (await page.home()).personas
+    await page.add(LINK, { persona: first!.id })
+    world.hypersona.allowed.delete(family)
+    await world.pass(89 * DAY)
+    expect((await page.home()).personas).toHaveLength(2)
+    await world.pass(3 * DAY)
+    expect(await page.home()).toMatchObject({ personas: [{ id: second!.id, connected: true }], calendars: [] })
+    expect([...world.inside.values()][0]!.sql.exec('SELECT * FROM event')).toEqual([])
+    expect(names()).toHaveLength(3)
+  })
+
+  it('notices that a persona without calendars lost its permission', async () => {
+    await page.home()
+    world.hypersona.allowed.delete(family)
+    await world.pass(DAY + HOUR)
+    expect([...world.inside.values()][0]!.sql.exec('SELECT allowed FROM persona')).toEqual([{ allowed: 0 }])
+    await world.pass(92 * DAY)
+    expect([...world.inside.values()][0]!.sql.exec('SELECT * FROM persona')).toEqual([])
+  })
 })
 
 describe('what is kept', () => {

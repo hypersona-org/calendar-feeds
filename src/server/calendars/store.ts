@@ -59,6 +59,8 @@ const EVENT = 'key, name, print, begins, repeats, over, next, resource'
 
 const HISTORY = 10
 
+const UNSURE = '(allowed = 0 OR NOT EXISTS (SELECT 1 FROM calendar WHERE persona = persona.id AND due IS NOT NULL))'
+
 const COLUMNS = { name: 'name', folder: 'folder', folderName: 'folder_name', colour: 'colour', source: 'source', site: 'site', paused: 'paused', settled: 'settled', updated: 'updated', problem: 'problem', failing: 'failing', failures: 'failures', doubtful: 'doubtful', removing: 'removing', due: 'due', run: 'run' } as const
 
 type Change = Partial<Pick<Row, Exclude<keyof typeof COLUMNS, 'due' | 'run'>> & { due: number | undefined, run: string | undefined, version: Version | undefined }>
@@ -155,10 +157,20 @@ export class CalendarStore {
     return this.#sql.exec('SELECT calendar.id FROM calendar JOIN persona ON persona.id = persona WHERE allowed = 1 AND due <= ? ORDER BY due', now).map(({ id }) => id as string)
   }
 
-  /** When the next calendar is to be updated. */
-  soonest(): number | undefined {
-    const [row] = this.#sql.exec('SELECT min(due) AS due FROM calendar JOIN persona ON persona.id = persona WHERE allowed = 1')
-    return (row?.due ?? undefined) as number | undefined
+  /**
+   * The personas to ask Hypersona about: the app may not work on them, or they have no calendar whose update would show
+   * that. `lost` is since when the app may not.
+   */
+  unsure(before: number): { id: string, storage: string, lost: number | null }[] {
+    return this.#sql.exec(`SELECT id, storage, lost FROM persona WHERE ${UNSURE} AND asked <= ?`, before) as { id: string, storage: string, lost: number | null }[]
+  }
+
+  /** When there is something to do next: a calendar to update, or a persona that was last asked about `every` before. */
+  soonest(every: number): number | undefined {
+    const [row] = this.#sql.exec(`SELECT min(at) AS at FROM (
+      SELECT due AS at FROM calendar JOIN persona ON persona.id = persona WHERE allowed = 1
+      UNION ALL SELECT asked + ? FROM persona WHERE ${UNSURE})`, every)
+    return (row?.at ?? undefined) as number | undefined
   }
 
   /** Whatever waited for this persona is to be done now. */

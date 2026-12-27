@@ -51,16 +51,21 @@ export class PersonObject extends DurableObject<Env> {
 
   async forget(since: number): Promise<boolean> {
     if (this.#open.people.ended(since)) return false
+    await this.#clear()
+    return true
+  }
+
+  async #clear(): Promise<void> {
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
     // An update that is under way finds its calendar gone, and stops.
     this.#open = this.#opened()
-    return true
   }
 
-  /** Cloudflare calls this when a calendar is to be updated. */
-  override alarm(): Promise<void> {
-    return this.#open.calendars.work()
+  /** Cloudflare calls this when there is something to do. */
+  override async alarm(): Promise<void> {
+    await this.#open.calendars.work()
+    if (this.#open.people.empty()) await this.#clear()
   }
 }
 
