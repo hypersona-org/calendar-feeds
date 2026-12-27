@@ -139,6 +139,20 @@ The browser tests need Chromium once: `npx playwright install chromium`. To use 
 | `src/shared/api.ts` | What the page and the server say to each other. |
 | `test/` | The tests. `test/browser/` opens the built page on a computer and a phone, with a made-up family behind it. `test/worker/` runs the built Worker, with a made-up Hypersona (`test/hypersona.ts` and `test/storages.ts`) outside it. `test/world.ts` puts the whole app together with a clock of its own. |
 
+## Put it online
+
+Merging the pull request that release-please keeps open makes a release (`.github/workflows/release.yml`). It puts nothing online: for that, the owner starts **Deploy** with the tag, and an older tag goes back to that release (`.github/workflows/deploy.yml`).
+
+Deploy takes its secrets from the GitHub environment `production`. Only the branch `main` may use that environment, and the owner approves each run.
+
+| Secret | What it is |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | A token that may edit Workers of the account and the routes of the one zone. |
+| `CLOUDFLARE_ACCOUNT_ID` | The Cloudflare account. |
+| `COOKIE_KEY`, `SERVICE_KEY` | The app's own two secrets. |
+
+To run a Calendar Feeds of your own, change the address in `wrangler.jsonc` to yours.
+
 ## Report a security problem
 
 Write to support@hypersona.org, and please do not open a public issue.
