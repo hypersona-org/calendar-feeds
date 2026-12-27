@@ -23,7 +23,10 @@ const groups = computed(() => props.home.personas
   .filter(({ persona, calendars }) => persona.connected || calendars.length > 0))
 const canAdd = computed(() => !props.added && props.home.personas.some(({ connected }) => connected))
 const broken = computed(() => props.home.calendars.filter(({ state }) => state === 'needs_link'))
-const lost = computed(() => groups.value.filter(({ persona, calendars }) => !persona.connected && calendars.length > 0))
+// A persona without calendars is only missed when there is no other to add one to.
+const lost = computed(() => props.home.personas.filter(({ connected }) => !connected)
+  .map(persona => ({ persona, calendars: props.home.calendars.filter(calendar => calendar.persona === persona.id) }))
+  .filter(({ calendars }) => calendars.length > 0 || !props.home.personas.some(({ connected }) => connected)))
 const isNew = computed(() => props.home.calendars.find(({ id }) => id === props.added))
 const following = computed(() => props.home.calendars.filter(({ state }) => state !== 'paused' && state !== 'waiting'))
 
@@ -31,9 +34,13 @@ function nameOf(id: string): string {
   return props.home.personas.find(persona => persona.id === id)?.name ?? ''
 }
 
-function names(calendars: Calendar[]): string {
+/** Hypersona shows the switch off to who took the access back before, and without it nothing can be updated. */
+const SWITCH = 'In Hypersona, switch on “Works while you’re away”.'
+
+function waiting(calendars: Calendar[]): string {
+  if (calendars.length === 0) return `Its calendars can’t be updated yet. ${SWITCH}`
   const all = calendars.map(({ name }) => name)
-  return `${new Intl.ListFormat('en-GB').format(all)} ${all.length === 1 ? 'waits' : 'wait'} until you connect it again.`
+  return `${new Intl.ListFormat('en-GB').format(all)} ${all.length === 1 ? 'waits' : 'wait'} until you connect it again. ${SWITCH}`
 }
 </script>
 
@@ -49,7 +56,7 @@ function names(calendars: Calendar[]): string {
         <template #icon><Unlink /></template>
         <button type="button" class="btn btn-main max-sm:w-full" @click="emit('open', calendar.id)">Add new link</button>
       </NoticeBar>
-      <NoticeBar v-for="{ persona, calendars } in lost" :key="persona.id" :title="`${persona.name} is no longer connected`" :text="names(calendars)">
+      <NoticeBar v-for="{ persona, calendars } in lost" :key="persona.id" :title="`${persona.name} is ${calendars.length > 0 ? 'no longer' : 'not'} connected`" :text="waiting(calendars)">
         <template #icon><House /></template>
         <a :href="connectAddress(persona.id)" class="btn btn-main max-sm:w-full"><span class="truncate">Connect {{ persona.name }}</span></a>
       </NoticeBar>

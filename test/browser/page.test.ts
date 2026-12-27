@@ -212,6 +212,15 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await isSound(shown)
   })
 
+  it('says what to switch on when the only persona may not be updated', async () => {
+    const persona = { ...PERSONAS[0]!, connected: false }
+    const shown = await open({ 'GET /home': { personas: [persona], calendars: [] } })
+    await shown.page.getByText(`${persona.name} is not connected`).waitFor()
+    await shown.page.getByText('In Hypersona, switch on “Works while you’re away”.').waitFor()
+    expect(await shown.page.getByRole('link', { name: `Connect ${persona.name}` }).getAttribute('href')).toBe(`/auth/connect?persona=${persona.id}`)
+    await isSound(shown)
+  })
+
   it('signs out', async () => {
     const shown = await open({ 'GET /home': HOME, 'POST /sign-out': 204 })
     await shown.page.getByLabel('Your account').click()
