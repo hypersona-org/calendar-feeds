@@ -30,7 +30,7 @@ export function belgianHolidays(now: Date): Reading {
       ...AFTER_EASTER.map(([id, name, days]) => holiday(id, name, easter + days * DAY)),
     ].sort((a, b) => a.start < b.start ? -1 : 1)
   })
-  return { name: 'Belgian public holidays', events, unreadable: 0, leftOut: 0 }
+  return { name: 'Belgian public holidays', events, unreadable: 0, unreadableNames: [], leftOut: 0 }
 }
 
 function holiday(id: string, summary: string, day: number): CalendarEvent {

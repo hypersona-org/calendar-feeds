@@ -6,15 +6,19 @@
  * event another name at every reading.
  */
 import { createHash } from 'node:crypto'
-import { lastOf, type CalendarEvent } from '../calendar/read.ts'
+import type { CalendarEvent, Reading } from '../calendar/read.ts'
 
 /** What is remembered of an event that was written. */
 export interface Kept {
   key: string
+  /** The event's own name in the calendar, or its key when it has none. The times of one series share it. */
+  name: string
   /** What the event said, as `printOf` gives it. */
   print: string
-  /** When it is over, in milliseconds, or null when it goes on without a known end. */
-  over: number | null
+  /** When it begins, in milliseconds. */
+  begins: number
+  /** Whether it repeats, and then until some day or without an end. */
+  repeats: 'no' | 'until' | 'always'
 }
 
 export interface Plan {
@@ -34,10 +38,13 @@ const FEW = 5
 /** A calendar that stays this small for so long really is. */
 export const PATIENCE = 7 * DAY
 
+type Told = Pick<Reading, 'events' | 'unreadable' | 'unreadableNames' | 'fullFrom'>
+
 /**
  * @param doubtfulSince when the calendar began to miss most of its events, when it did at the last update too
  */
-export function planUpdate(kept: Kept[], events: CalendarEvent[], now: Date, doubtfulSince?: Date): Plan {
+export function planUpdate(kept: Kept[], reading: Told, now: Date, doubtfulSince?: Date): Plan {
+  const { events } = reading
   const found = new Map(events.map(event => [event.key, event]))
   const known = new Map(kept.map(one => [one.key, one]))
   const change = events.filter(event => known.has(event.key) && known.get(event.key)!.print !== printOf(event))
@@ -45,10 +52,7 @@ export function planUpdate(kept: Kept[], events: CalendarEvent[], now: Date, dou
   const missing = kept.filter(({ key }) => !found.has(key))
 
   const { add, rename, gone } = renamed(fresh, missing)
-
-  // The calendar tells about everything from here on. Of what was over before, it may just have stopped telling.
-  const tells = Math.min(now.getTime(), ...events.map(event => overOf(event) ?? Number.POSITIVE_INFINITY))
-  const told = ({ over }: Kept) => over === null || over > tells
+  const told = tells(reading, now.getTime())
   const remove = gone.filter(told).map(({ key }) => key)
 
   const most = remove.length >= FEW && remove.length > kept.filter(told).length / 2
@@ -58,14 +62,36 @@ export function planUpdate(kept: Kept[], events: CalendarEvent[], now: Date, dou
   return doubtful ? { add: [], change, remove: [], rename, doubtful } : { add, change, remove, rename, doubtful }
 }
 
+/**
+ * Whether the calendar would still tell about an event, so that it is gone when it is missing. Some calendars leave out
+ * what is over, others what began before today or last week, so an event that has begun is never taken for gone. A series
+ * may still have times to come: it is gone when the calendar tells about something that was over before it began.
+ */
+function tells({ events, unreadable, unreadableNames, fullFrom }: Told, now: number): (event: Kept) => boolean {
+  // An event nobody can read and without a name can be any of them.
+  if (unreadable > unreadableNames.length) return () => false
+  const broken = new Set(unreadableNames)
+  const full = fullFrom === undefined ? Number.POSITIVE_INFINITY : Date.parse(fullFrom)
+  let first = now
+  for (const { start, end, recurrence } of events) {
+    if (recurrence === undefined) first = Math.min(first, Date.parse(end ?? start))
+  }
+  const from = { no: now, until: first, always: Number.NEGATIVE_INFINITY }
+  return ({ name, begins, repeats }) => !broken.has(name) && begins < full && begins >= from[repeats]
+}
+
 /** Finds the new events that say just what a missing one said. */
 function renamed(fresh: CalendarEvent[], missing: Kept[]): { add: CalendarEvent[], rename: Plan['rename'], gone: Kept[] } {
   const byPrint = new Map<string, Kept[]>()
-  for (const one of missing) byPrint.set(one.print, [...byPrint.get(one.print) ?? [], one])
+  for (const one of missing) {
+    const same = byPrint.get(one.print)
+    if (same) same.push(one)
+    else byPrint.set(one.print, [one])
+  }
   const add: CalendarEvent[] = []
   const rename: Plan['rename'] = []
   for (const event of fresh) {
-    const same = byPrint.get(printOf(event))?.shift()
+    const same = byPrint.get(printOf(event))?.pop()
     if (same) rename.push({ from: same.key, to: event.key })
     else add.push(event)
   }
@@ -74,7 +100,13 @@ function renamed(fresh: CalendarEvent[], missing: Kept[]): { add: CalendarEvent[
 
 /** What to remember of an event once it is written. */
 export function keptOf(event: CalendarEvent): Kept {
-  return { key: event.key, print: printOf(event), over: overOf(event) }
+  const { key, uid, start, recurrence } = event
+  return { key, name: uid ?? key, print: printOf(event), begins: Date.parse(start), repeats: repeatsOf(recurrence) }
+}
+
+function repeatsOf(rule: string | undefined): Kept['repeats'] {
+  if (rule === undefined) return 'no'
+  return /(?:^|;)(?:COUNT|UNTIL)=/u.test(rule) ? 'until' : 'always'
 }
 
 /** Two events have the same print when they say the same, whatever name the calendar gives them. */
@@ -83,11 +115,4 @@ function printOf(event: CalendarEvent): string {
     .filter(([field]) => field !== 'key' && field !== 'uid')
     .sort(([a], [b]) => a < b ? -1 : 1)
   return createHash('sha256').update(JSON.stringify(ordered)).digest('base64url').slice(0, 22)
-}
-
-/** When an event is over, by the same measure as the reader, which leaves out what was over long ago. */
-function overOf({ start, end, recurrence }: CalendarEvent): number | null {
-  const at = Date.parse(start)
-  const over = (recurrence === undefined ? at : lastOf(recurrence, at)) + (end === undefined ? 0 : Date.parse(end) - at)
-  return Number.isFinite(over) ? over : null
 }

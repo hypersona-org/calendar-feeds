@@ -38,8 +38,12 @@ export interface Reading {
   events: CalendarEvent[]
   /** Events that never end in the file, or have no start that can be read. */
   unreadable: number
+  /** The names of those events. Of one without a name nobody can say which it is. */
+  unreadableNames: string[]
   /** Events that did not fit under `most`. */
   leftOut: number
+  /** Coming events that begin at this moment or later did not all fit. */
+  fullFrom?: string
 }
 
 export interface Options {
@@ -84,22 +88,26 @@ export function readCalendar(text: string, options: Options): Reading {
   const home = said === undefined || said === 'UTC' ? options.timeZone : said
   const context: Context = { ...options, home, zoneOf: zoneFinder(zones, home, options), times: 0 }
 
-  let unreadable = unfinished
+  const unreadable: Block[] = []
   const drafts: Draft[] = []
   for (const block of events) {
     const draft = draftOf(block, context)
     if (draft) drafts.push(draft)
-    else unreadable++
+    else unreadable.push(block)
   }
 
   const found = [...seriesOf(drafts).values()].flatMap(series => eventsOf(series, context))
-  const kept = [...new Map(found.map(item => [item.event.key, item])).values()].sort(inOrder(options.now.getTime()))
+  const now = options.now.getTime()
+  const kept = [...new Map(found.map(item => [item.event.key, item])).values()].sort(inOrder(now))
+  const next = kept[options.most]
   const name = plainText(first(calendar, 'X-WR-CALNAME') ?? first(calendar, 'NAME') ?? '', 200)
   return {
     ...(name === undefined ? {} : { name }),
     events: kept.slice(0, options.most).map(item => item.event),
-    unreadable,
+    unreadable: unfinished + unreadable.length,
+    unreadableNames: unreadable.flatMap(block => uidOf(block) ?? []),
     leftOut: Math.max(0, kept.length - options.most),
+    ...(next !== undefined && next.over > now ? { fullFrom: next.event.start } : {}),
   }
 }
 
@@ -145,6 +153,10 @@ function first(block: Block, property: string): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? value : undefined
 }
 
+function uidOf(block: Block): string | undefined {
+  return first(block, 'UID')?.slice(0, LONGEST.uid)
+}
+
 /** Every time a property names. One of its values can be a period, of which the start is taken. */
 function timesOf(block: Block, property: string, context: Context): Time[] {
   const times: Time[] = []
@@ -187,7 +199,7 @@ function draftOf(block: Block, context: Context): Draft | undefined {
   const zone = start.day ? context.timeZone : start.zone === undefined || (start.zone === 'UTC' && rule === undefined) ? context.home : start.zone
   const at = momentOf(start, context)
   return {
-    uid: first(block, 'UID')?.slice(0, LONGEST.uid),
+    uid: uidOf(block),
     start,
     zone,
     at,
@@ -336,7 +348,7 @@ function kept(found: Found[], context: Context): Found[] {
 const COUNTED = new Set(['FREQ', 'COUNT', 'INTERVAL', 'BYDAY', 'WKST'])
 
 /** A moment after the last time of a rule, close enough to know that it is long over. */
-export function lastOf(rule: string, at: number): number {
+function lastOf(rule: string, at: number): number {
   const parts = partsOf(rule)
   const [, year, month, day] = /^(\d{4})(\d\d)(\d\d)/u.exec(parts?.get('UNTIL') ?? '') ?? []
   if (year !== undefined) return Date.UTC(Number(year), Number(month) - 1, Number(day)) + 2 * DAY
