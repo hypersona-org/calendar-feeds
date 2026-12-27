@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Home } from '../src/shared/api.ts'
 import { createApp } from '../src/server/app.ts'
+import { clientDocument } from '../src/server/auth/client.ts'
 import { PersonStore, type Person, type Sql } from '../src/server/person/store.ts'
 import type { Settings } from '../src/server/settings.ts'
 import { Browser } from './browser.ts'
@@ -107,6 +108,11 @@ describe('the app', () => {
     expect(Object.keys(document.authentication[0]!.publicKeyJwk).sort()).toEqual(['crv', 'kty', 'x', 'y'])
     expect(text).not.toContain(settings.serviceKey.d)
     expect(text.length).toBeLessThan(5_000)
+  })
+
+  it('shows Hypersona who registered it, once it has been told', () => {
+    expect(clientDocument(settings)).not.toHaveProperty('hypersona_verification')
+    expect(clientDocument({ ...settings, verification: 'hsv_0123abc' })).toHaveProperty('hypersona_verification', 'hsv_0123abc')
   })
 })
 

@@ -30,11 +30,12 @@ Hypersona counts what it is asked by the address it comes from, and everyone who
 | --- | --- |
 | `APP_URL` | The app's own address, such as `https://calendars.hypersona.org`. |
 | `HYPERSONA_URL` | The Hypersona it works with. |
+| `HYPERSONA_VERIFICATION` | Shows Hypersona who registered the app, before it is reviewed. Hypersona gives the value, `hsv_...`, to its developer. It is not a secret: it is in `/client.json`. Empty until then. |
 | `DATABASES` | Where the databases are: `eu`. Cloudflare's local runtime can't keep one in a region, so there it is `anywhere`. |
 | `COOKIE_KEY` | Secret. 32 bytes in base64url that encrypt the cookies. A new one signs everyone out. |
 | `SERVICE_KEY` | Secret. The private key the app signs in with, a JSON Web Key with a `kid`. |
 
-The app does not start without them, and says which one is wrong but never what it held. The first three are in `wrangler.jsonc`. `npm run keys` makes the two secrets.
+The app does not start without them, apart from `HYPERSONA_VERIFICATION`, and says which one is wrong but never what it held. The first four are in `wrangler.jsonc`. `npm run keys` makes the two secrets.
 
 ### What it logs
 
