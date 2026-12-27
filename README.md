@@ -31,6 +31,17 @@ A person pastes any address, and this service opens it. `openLink` in `src/serve
 - Zone rules a file wrote out count from 1972 on, and a zone with more than 20 of them is not followed.
 - "This and all later times" (`RANGE=THISANDFUTURE`) is read as that one time. `EXRULE`, which RFC 5545 dropped, is not read.
 
+The Belgian public holidays, for who has no link at hand, are worked out in `src/server/calendar/holidays.ts` and come from no website.
+
+### What an update changes
+
+`planUpdate` in `src/server/update/plan.ts` compares what a calendar tells now with what was written before. An event only goes when the calendar shows that it is gone:
+
+- What is over stays, unless the calendar still tells about the time before it.
+- An empty calendar never takes anything away.
+- When more than half of the events are missing, and at least five, nothing is added or taken away. After a week the calendar is believed.
+- An event that says the same under another name is the same event.
+
 ## Run it
 
 You need Node 24.

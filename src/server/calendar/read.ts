@@ -336,7 +336,7 @@ function kept(found: Found[], context: Context): Found[] {
 const COUNTED = new Set(['FREQ', 'COUNT', 'INTERVAL', 'BYDAY', 'WKST'])
 
 /** A moment after the last time of a rule, close enough to know that it is long over. */
-function lastOf(rule: string, at: number): number {
+export function lastOf(rule: string, at: number): number {
   const parts = partsOf(rule)
   const [, year, month, day] = /^(\d{4})(\d\d)(\d\d)/u.exec(parts?.get('UNTIL') ?? '') ?? []
   if (year !== undefined) return Date.UTC(Number(year), Number(month) - 1, Number(day)) + 2 * DAY
