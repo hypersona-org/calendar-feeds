@@ -21,8 +21,10 @@ const home = shallowRef<Home>()
 const path = ref(location.pathname)
 const adding = ref<{ link?: string, source?: Source }>()
 const added = ref<string>()
-/** The server sent the person back because it could not connect them (`/?connect=failed`). */
-const notConnected = ref(new URLSearchParams(location.search).get('connect') === 'failed')
+/** What came of connecting, when it did not go well: `failed`, or the id of a persona that the app may not update. */
+const outcome = new URLSearchParams(location.search).get('connect') ?? undefined
+const notConnected = ref(outcome === 'failed')
+const missed = ref(outcome)
 
 /** The calendar whose own page is open. */
 const open = computed(() => /^\/calendars\/([^/]+)$/u.exec(path.value)?.[1])
@@ -50,6 +52,7 @@ function go(to: string): void {
   path.value = to
   added.value = undefined
   notConnected.value = false
+  missed.value = undefined
   scrollTo(0, 0)
 }
 
@@ -92,7 +95,7 @@ function moved(): void {
 
 onMounted(async () => {
   addEventListener('popstate', moved)
-  if (notConnected.value) history.replaceState(null, '', location.pathname)
+  if (outcome) history.replaceState(null, '', location.pathname)
   await load()
   // The address that a phone sent to a computer, to follow the steps there.
   const source = SOURCES.find(one => one === new URLSearchParams(location.search).get('add'))
@@ -118,8 +121,8 @@ onScopeDispose(() => removeEventListener('popstate', moved))
     </div>
     <template v-else-if="home">
       <DetailScreen v-if="open" :id="open" :key="open" :personas="home.personas" :now="now" @back="go('/')" @changed="load" @removed="wasRemoved" @failed="failed" />
-      <EmptyScreen v-else-if="home.calendars.length === 0 && connected.length > 0" :now="now" @add="adding = $event" />
-      <HomeScreen v-else :home="home" :now="now" :added="added" @add="adding = {}" @open="go(`/calendars/${$event}`)" @resume="resume" />
+      <EmptyScreen v-else-if="home.calendars.length === 0 && connected.length > 0 && !home.personas.some(({ id }) => id === missed)" :now="now" @add="adding = $event" />
+      <HomeScreen v-else :home="home" :now="now" :added="added" :missed="missed" @add="adding = {}" @open="go(`/calendars/${$event}`)" @resume="resume" />
     </template>
     <span v-else class="sr-only" role="status">Loading</span>
     <span class="flex-1" />

@@ -29,6 +29,7 @@ export class World {
   /** Who tried to sign in, and whether anyone still may. */
   readonly tries: string[] = []
   full = false
+  countingFails = false
   /** What each website answers, by address. A number is a status without anything else. */
   readonly web = new Map<string, string | number | ((options: RequestInit) => Response)>()
   /** The addresses that were opened. */
@@ -41,7 +42,7 @@ export class World {
       settings,
       page: () => Promise.resolve(new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } })),
       person: identifier => this.of(identifier).person,
-      mayTry: visitor => Promise.resolve(this.tries.push(visitor) > 0 && !this.full),
+      mayTry: visitor => this.countingFails ? Promise.reject(new Error('No counter')) : Promise.resolve(this.tries.push(visitor) > 0 && !this.full),
       from: request => request.headers.get('From-IP') ?? '192.0.2.1',
       fetch: this.hypersona.fetch,
       log: (...line) => void this.lines.push(line),

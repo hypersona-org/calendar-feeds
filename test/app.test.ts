@@ -95,10 +95,10 @@ describe('connecting', () => {
     const noor = browser()
     hypersona.visitor = NOOR
     hypersona.whileAway = false
-    await noor.connect(hypersona)
-    expect((await home(noor)).personas).toMatchObject([{ name: 'Family', connected: false }])
-
+    const back = await noor.connect(hypersona)
     const [persona] = (await home(noor)).personas
+    expect(persona).toMatchObject({ name: 'Family', connected: false })
+    expect(back.headers.get('Location')).toBe(`/?connect=${persona!.id}`)
     hypersona.whileAway = true
     await noor.connect(hypersona, `/auth/connect?persona=${persona!.id}`)
     const { form } = hypersona.asked.findLast(({ path }) => path === '/oauth/par')!
@@ -306,6 +306,12 @@ describe('someone who tries too often', () => {
 })
 
 describe('when something else goes wrong', () => {
+  it('lets everyone sign in when the tries can’t be counted', async () => {
+    world.countingFails = true
+    expect((await app.request('/auth/sign-in')).headers.get('Location')).toContain(settings.hypersona)
+    expect(lines).toEqual([])
+  })
+
   it('says so without details', async () => {
     const noor = browser()
     hypersona.visitor = NOOR

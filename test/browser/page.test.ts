@@ -221,6 +221,20 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await isSound(shown)
   })
 
+  it('says once that a persona which was just connected may not be updated', async () => {
+    const [family, work] = [{ ...PERSONAS[0]!, connected: true }, { ...PERSONAS[1]!, connected: false }]
+    for (const calendars of [[], HOME.calendars.filter(({ persona }) => persona === family.id)]) {
+      const shown = await open({ 'GET /home': { personas: [family, work], calendars } }, `/?connect=${work.id}`)
+      const notice = shown.page.getByText(`${work.name} is not connected`)
+      await notice.waitFor()
+      await isSound(shown)
+      await shown.page.reload()
+      await shown.page.getByLabel('Your account').waitFor()
+      expect(await notice.count()).toBe(0)
+      await shown.page.context().close()
+    }
+  })
+
   it('signs out', async () => {
     const shown = await open({ 'GET /home': HOME, 'POST /sign-out': 204 })
     await shown.page.getByLabel('Your account').click()

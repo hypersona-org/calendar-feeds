@@ -45,7 +45,7 @@ The calendars' links and the events themselves are in the person's Hypersona onl
 
 ### How often someone may try
 
-Hypersona counts what it is asked by the address it comes from, and everyone who uses this app comes from Cloudflare's. So each visitor may open an address under `/auth/` ten times a minute, and is told to try again later after that, before Hypersona is asked anything. IPv6 addresses of the same /64 count as one visitor.
+Hypersona counts what it is asked by the address it comes from, and everyone who uses this app comes from Cloudflare's. So each visitor may open an address under `/auth/` ten times a minute, and is told to try again later after that, before Hypersona is asked anything. When the counting itself fails, everyone is let through. IPv6 addresses of the same /64 count as one visitor.
 
 ### Settings
 

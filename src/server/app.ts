@@ -84,7 +84,8 @@ export function createApp({ settings, page, person, mayTry, from, fetch, log, no
   // Hypersona counts what it is asked by the address it comes from, which is the same for everyone who uses this app. So
   // nobody may use that up alone: whoever tries too often is stopped before Hypersona is asked anything.
   app.use('/auth/*', async (c, next) => {
-    if (!await mayTry(visitorOf(from(c.req.raw)))) return c.redirect('/?connect=failed')
+    // When the counting itself fails, nobody is kept out for it.
+    if (!await mayTry(visitorOf(from(c.req.raw))).catch(() => true)) return c.redirect('/?connect=failed')
     return next()
   })
 
@@ -107,9 +108,9 @@ export function createApp({ settings, page, person, mayTry, from, fetch, log, no
     try {
       // Whoever Hypersona names is signed in from here on. A person never gets a persona of the one before them.
       const { person: identifier, storage, name, allowed } = await hypersona.finish(settings.address + CALLBACK + new URL(c.req.url).search, pending)
-      await person(identifier).keep(now().getTime(), storage, name, allowed)
+      const id = await person(identifier).keep(now().getTime(), storage, name, allowed)
       setCookie(c, SESSION.name, await cookies.sealSession(identifier), { ...COOKIE, maxAge: SESSION.seconds })
-      return c.redirect('/')
+      return c.redirect(allowed ? '/' : `/?connect=${id}`)
     }
     catch (error) {
       if ((error as { code?: unknown }).code === 'access_denied') return c.redirect('/')

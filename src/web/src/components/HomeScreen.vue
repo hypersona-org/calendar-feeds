@@ -10,7 +10,7 @@ import ComingDays from './ComingDays.vue'
 import NoticeBar from './NoticeBar.vue'
 import PersonaMark from './PersonaMark.vue'
 
-const props = defineProps<{ home: Home, now: Date, added?: string | undefined }>()
+const props = defineProps<{ home: Home, now: Date, added?: string | undefined, missed?: string | undefined }>()
 const emit = defineEmits<{ add: [], open: [id: string], resume: [id: string] }>()
 
 const phone = usePhone()
@@ -23,10 +23,10 @@ const groups = computed(() => props.home.personas
   .filter(({ persona, calendars }) => persona.connected || calendars.length > 0))
 const canAdd = computed(() => !props.added && props.home.personas.some(({ connected }) => connected))
 const broken = computed(() => props.home.calendars.filter(({ state }) => state === 'needs_link'))
-// A persona without calendars is only missed when there is no other to add one to.
+// A persona without calendars is only missed right after connecting it, or when there is no other to add one to.
 const lost = computed(() => props.home.personas.filter(({ connected }) => !connected)
   .map(persona => ({ persona, calendars: props.home.calendars.filter(calendar => calendar.persona === persona.id) }))
-  .filter(({ calendars }) => calendars.length > 0 || !props.home.personas.some(({ connected }) => connected)))
+  .filter(({ persona, calendars }) => calendars.length > 0 || persona.id === props.missed || !props.home.personas.some(({ connected }) => connected)))
 const isNew = computed(() => props.home.calendars.find(({ id }) => id === props.added))
 const following = computed(() => props.home.calendars.filter(({ state }) => state !== 'paused' && state !== 'waiting'))
 
