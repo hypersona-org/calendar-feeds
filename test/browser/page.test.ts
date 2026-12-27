@@ -1,0 +1,218 @@
+import type { Page } from 'playwright'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { AGENDA, BROKEN, DETAILS, EMPTY, FOLDERS, FOUND, HOME, PERSONAS, PROBLEMS, TRIPS } from './family.ts'
+import { openSite, SIZES, visit, type Answers, type Site, type Visit } from './site.ts'
+
+const LINK = 'https://calendar.google.com/calendar/ical/family/basic.ics'
+let site: Site
+
+beforeAll(async () => { site = await openSite() })
+afterAll(() => site.close())
+
+/** Nothing sticks out sideways, and nothing was refused by the Content-Security-Policy or complained about by Vue. */
+async function isSound({ page, problems }: Visit): Promise<void> {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+  expect(problems).toEqual([])
+}
+
+const heading = (page: Page, name: string | RegExp) => page.getByRole('heading', { name })
+const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name })
+/** Chooses as a person does: by pressing what they see. */
+const choose = (page: Page, name: string) => page.locator('label', { has: page.getByRole('radio', { name }) }).click()
+const sent = ({ calls }: Visit) => calls.filter(({ method }) => method !== 'GET').map(({ method, path, body }) => body === null ? [method, path] : [method, path, body])
+
+describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s', (size) => {
+  async function open(answers: Answers, path = '/'): Promise<Visit> {
+    return visit(site, size, answers, path)
+  }
+
+  async function paste(page: Page, link: string): Promise<void> {
+    await button(page, 'Add a calendar').first().click()
+    await page.getByLabel('The calendar’s link').fill(link)
+    await page.keyboard.press('Enter')
+  }
+
+  it('shows someone new what it does, and sends them to Hypersona', async () => {
+    const shown = await open({ 'GET /home': 401 })
+    await heading(shown.page, 'Every calendar you have').waitFor()
+    expect(await shown.page.getByRole('link', { name: 'Connect with Hypersona' }).getAttribute('href')).toMatch(/^\//u)
+    await isSound(shown)
+  })
+
+  it('starts with a link, or with the Belgian public holidays', async () => {
+    const shown = await open({ 'GET /home': EMPTY, 'POST /look': { problem: 'busy' } })
+    await heading(shown.page, 'Which calendar comes first?').waitFor()
+    await isSound(shown)
+    await button(shown.page, 'Try it with Belgian public holidays').click()
+    await shown.page.getByText('This website is too busy right now').waitFor()
+    expect(sent(shown)).toEqual([['POST', '/look', { link: 'holidays:be' }]])
+  })
+
+  it('shows the coming days and every calendar, and opens one', async () => {
+    const shown = await open({ 'GET /home': HOME, 'GET /calendars/c1': DETAILS })
+    await heading(shown.page, size === 'phone' ? 'Coming up' : 'Your coming days').waitFor()
+    for (const { name } of HOME.calendars) await heading(shown.page, name).waitFor()
+    await shown.page.getByText(/^Christmas holidays/u).waitFor()
+    await isSound(shown)
+    await shown.page.getByRole('link', { name: AGENDA.name }).click()
+    await shown.page.getByText('212 events, updated 12 minutes ago').waitFor()
+    await shown.page.goBack()
+    await heading(shown.page, 'Shared family').waitFor()
+  })
+
+  it('takes a calendar from its link to a persona and a folder', async () => {
+    const answers: Answers = { 'GET /home': HOME, 'POST /look': { found: FOUND }, 'GET /personas/p1/folders': FOLDERS, 'GET /personas/p2/folders': FOLDERS, 'POST /calendars': { id: TRIPS.id } }
+    const shown = await open(answers)
+    const { page } = shown
+    await paste(page, LINK)
+    await page.getByText('48 events, until August').waitFor()
+    await isSound(shown)
+    await choose(page, 'Family')
+    await button(page, /^Family trips new folder/u).click()
+    await choose(page, 'Holidays')
+    await choose(page, 'pink')
+    answers['GET /home'] = { ...HOME, calendars: [...HOME.calendars, TRIPS] }
+    await button(page, 'Add to Family').click()
+    await page.getByText('Family trips is in your Family persona').waitFor()
+    expect(sent(shown)).toEqual([
+      ['POST', '/look', { link: LINK }],
+      ['POST', '/calendars', { link: LINK, name: 'Family trips', persona: 'p2', colour: 'pink', folder: { id: 'f2' } }],
+    ])
+    await isSound(shown)
+  })
+
+  it('makes a new folder with the calendar’s name when none is chosen, and says when adding fails', async () => {
+    const shown = await open({ 'GET /home': HOME, 'POST /look': { found: FOUND } })
+    await paste(shown.page, LINK)
+    await button(shown.page, 'Add to Personal').click()
+    await shown.page.getByText('That did not work. Try again in a moment.').waitFor()
+    expect(sent(shown).at(-1)).toEqual(['POST', '/calendars', { link: LINK, name: 'Family trips', persona: 'p1', colour: 'sun', folder: { name: 'Family trips' } }])
+  })
+
+  it('lets the arrow keys go through the folders, and Enter choose one', async () => {
+    const shown = await open({ 'GET /home': HOME, 'POST /look': { found: FOUND }, 'GET /personas/p1/folders': FOLDERS })
+    const { page } = shown
+    await paste(page, LINK)
+    await button(page, /^Family trips new folder/u).click()
+    await page.getByRole('radio', { name: 'New folder' }).focus()
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('Enter')
+    await button(page, /^Holidays$/u).waitFor()
+    expect(sent(shown)).toHaveLength(1)
+  })
+
+  it.each(['google', 'outlook', 'apple', 'web'])('shows where the link is for %s', async (source) => {
+    const shown = await open({ 'GET /home': HOME }, `/?add=${source}`)
+    const dialog = shown.page.getByRole('dialog', { name: 'Add a calendar' })
+    await dialog.getByRole('listitem').first().waitFor()
+    expect(await shown.page.getByLabel('The calendar’s link').evaluate(field => field === document.activeElement)).toBe(true)
+    // No step is wider than the dialog either.
+    expect(await dialog.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0)
+    await isSound(shown)
+    await shown.page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+  })
+
+  it('knows the address of a calendar page from a calendar’s link, and does not send it', async () => {
+    const shown = await open({ 'GET /home': HOME })
+    await paste(shown.page, 'calendar.google.com/calendar/u/0/r/week')
+    await shown.page.getByText('That is Google’s page for you, not the calendar’s link').waitFor()
+    expect(sent(shown)).toEqual([])
+    await isSound(shown)
+  })
+
+  it('says what is wrong with a link until it is changed', async () => {
+    const shown = await open({ 'GET /home': HOME, 'POST /look': { problem: 'not_a_calendar' } })
+    await paste(shown.page, 'https://school.example/')
+    const notice = shown.page.getByText('There is no calendar behind this link')
+    await notice.waitFor()
+    await shown.page.getByLabel('The calendar’s link').fill('https://school.example/agenda.ics')
+    await notice.waitFor({ state: 'detached' })
+  })
+
+  it('says which calendars need something', async () => {
+    const shown = await open({ 'GET /home': PROBLEMS, 'GET /calendars/c2': BROKEN })
+    await shown.page.getByText('School calendar and Shared family wait until you connect it again.').waitFor()
+    await shown.page.getByRole('link', { name: 'Connect Family' }).waitFor()
+    await isSound(shown)
+    await button(shown.page, 'Add new link').click()
+    await heading(shown.page, 'This link stopped working').waitFor()
+    await isSound(shown)
+  })
+
+  it('takes a new link for a calendar, and keeps a refused one in the field', async () => {
+    const answers: Answers = { 'GET /home': PROBLEMS, 'GET /calendars/c2': BROKEN, 'PUT /calendars/c2/link': { problem: 'not_shared' } }
+    const shown = await open(answers, '/calendars/c2')
+    const field = shown.page.getByLabel('The calendar’s link')
+    await field.fill('https://runningclub.example/new.ics')
+    await field.press('Enter')
+    await shown.page.getByText('This calendar is not shared by link').waitFor()
+    expect(await field.inputValue()).toBe('https://runningclub.example/new.ics')
+    answers['PUT /calendars/c2/link'] = {}
+    answers['GET /calendars/c2'] = { ...BROKEN, state: 'following' }
+    await field.press('Enter')
+    await heading(shown.page, 'This link stopped working').waitFor({ state: 'detached' })
+    expect(sent(shown)).toEqual(Array(2).fill(['PUT', '/calendars/c2/link', { link: 'https://runningclub.example/new.ics' }]))
+  })
+
+  it('updates, pauses and resumes a calendar', async () => {
+    const answers: Answers = { 'GET /home': HOME, 'GET /calendars/c1': DETAILS, 'POST /calendars/c1/update': 204, 'PATCH /calendars/c1': 204, 'PATCH /calendars/c3': 204 }
+    const shown = await open(answers, '/calendars/c1')
+    const { page } = shown
+    const read = page.waitForResponse('**/api/calendars/c1')
+    await button(page, 'Update now').click()
+    await read
+    answers['GET /calendars/c1'] = { ...DETAILS, state: 'paused' }
+    await page.getByRole('switch', { name: 'Keep up to date' }).click()
+    await page.getByText('212 events, paused').waitFor()
+    await page.getByRole('link', { name: 'Your calendars' }).click()
+    await button(page, 'Resume').click()
+    await expect.poll(() => sent(shown)).toEqual([
+      ['POST', '/calendars/c1/update'],
+      ['PATCH', '/calendars/c1', { following: false }],
+      ['PATCH', '/calendars/c3', { following: true }],
+    ])
+    await isSound(shown)
+  })
+
+  it('removes a calendar and keeps its events, unless the person wants them gone', async () => {
+    for (const events of ['keep', 'delete']) {
+      const answers: Answers = { 'GET /home': HOME, 'GET /calendars/c1': DETAILS, [`DELETE /calendars/c1?events=${events}`]: 204 }
+      const shown = await open(answers, '/calendars/c1')
+      await button(shown.page, 'Remove this calendar').click()
+      if (events === 'delete') await shown.page.getByRole('switch', { name: 'Keep the events' }).click()
+      await shown.page.getByText(events === 'keep' ? 'They stay in Personal as they are now.' : 'They are deleted from Personal.').waitFor()
+      await isSound(shown)
+      answers['GET /home'] = { ...HOME, calendars: HOME.calendars.filter(({ id }) => id !== 'c1') }
+      await button(shown.page, 'Remove').last().click()
+      await heading(shown.page, 'Running club').waitFor()
+      expect(await heading(shown.page, AGENDA.name).count()).toBe(0)
+      expect(sent(shown)).toEqual([['DELETE', `/calendars/c1?events=${events}`]])
+    }
+  })
+
+  it('offers no way to add a calendar while no persona is connected', async () => {
+    const shown = await open({ 'GET /home': { personas: PERSONAS.map(persona => ({ ...persona, connected: false })), calendars: PROBLEMS.calendars } })
+    await shown.page.getByRole('link', { name: 'Connect another persona' }).waitFor()
+    expect(await button(shown.page, 'Add a calendar').count()).toBe(0)
+    await isSound(shown)
+  })
+
+  it('signs out', async () => {
+    const shown = await open({ 'GET /home': HOME, 'POST /sign-out': 204 })
+    await shown.page.getByLabel('Your account').click()
+    await button(shown.page, 'Sign out').click()
+    await heading(shown.page, 'Every calendar you have').waitFor()
+    expect(sent(shown)).toEqual([['POST', '/sign-out']])
+  })
+
+  it('says when it can’t be reached, and tries again', async () => {
+    const answers: Answers = { 'GET /home': 500 }
+    const shown = await open(answers)
+    await heading(shown.page, 'We can’t reach your calendars').waitFor()
+    answers['GET /home'] = HOME
+    await button(shown.page, 'Try again').click()
+    await heading(shown.page, 'Running club').waitFor()
+  })
+})

@@ -6,9 +6,10 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['test/**/*.test.ts'],
+    exclude: ['test/browser/**'],
     coverage: {
       provider: 'v8',
-      include: ['src/server/**/*.ts'],
+      include: ['src/server/**/*.ts', 'src/web/src/lib/{days,sources}.ts'],
       reporter: ['text-summary', 'lcov'],
       thresholds: { lines: 90, branches: 85 },
     },

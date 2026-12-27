@@ -15,15 +15,19 @@ You need Node 24.
 ```bash
 npm ci
 npm run dev      # builds the page and runs the Worker on http://localhost:8787
-npm test         # typecheck, lint, build and unit tests with coverage
+npm test         # typecheck, lint, build, unit tests with coverage and the browser tests
+npm run browser  # the browser tests only, on the page that `npm run build` made
 ```
+
+The browser tests need Chromium once: `npx playwright install chromium`. To use one you already have, set `CHROMIUM_PATH` to it.
 
 | Path | What it holds |
 | --- | --- |
 | `src/server/` | The server. It knows nothing of Cloudflare. |
 | `src/worker/` | The Worker: it gives the server what the platform offers. |
 | `src/web/` | The page. |
-| `test/` | The tests. |
+| `src/shared/api.ts` | What the page and the server say to each other. The server does not answer these requests yet. |
+| `test/` | The tests. `test/browser/` opens the built page on a computer and a phone, with a made-up family behind it. |
 
 ## Report a security problem
 

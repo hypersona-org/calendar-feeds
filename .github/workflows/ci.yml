@@ -1,5 +1,5 @@
-# Every pull request and every push to main: typecheck, lint, the build of the page and the Worker, and the unit tests
-# with coverage (`npm test`). This repository is public, so its jobs run on GitHub-hosted runners only.
+# Every pull request and every push to main: typecheck, lint, the build of the page and the Worker, the unit tests with
+# coverage and the browser tests (`npm test`). This repository is public, so its jobs run on GitHub-hosted runners only.
 name: CI
 
 on:
@@ -27,4 +27,5 @@ jobs:
           node-version: 24.20.0
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps --only-shell chromium
       - run: npm test
