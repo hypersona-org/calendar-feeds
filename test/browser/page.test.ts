@@ -57,7 +57,7 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await isSound(shown)
     await button(shown.page, 'Try it with Belgian public holidays').click()
     await shown.page.getByText('This website is too busy right now').waitFor()
-    expect(sent(shown)).toEqual([['POST', '/look', { link: 'holidays:be' }]])
+    expect(sent(shown)).toEqual([['POST', '/look', { link: 'holidays:be', timeZone: 'Europe/Brussels' }]])
   })
 
   it('shows the coming days and every calendar, and opens one', async () => {
@@ -87,8 +87,8 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await button(page, 'Add to Family').click()
     await page.getByText('Family trips is in your Family persona').waitFor()
     expect(sent(shown)).toEqual([
-      ['POST', '/look', { link: LINK }],
-      ['POST', '/calendars', { link: LINK, name: 'Family trips', persona: 'p2', colour: 'pink', folder: { id: 'f2' } }],
+      ['POST', '/look', { link: LINK, timeZone: 'Europe/Brussels' }],
+      ['POST', '/calendars', { link: LINK, name: 'Family trips', persona: 'p2', colour: 'pink', folder: { id: 'f2' }, timeZone: 'Europe/Brussels' }],
     ])
     await isSound(shown)
   })
@@ -98,7 +98,7 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await paste(shown.page, LINK)
     await button(shown.page, 'Add to Personal').click()
     await shown.page.getByText('That did not work. Try again in a moment.').waitFor()
-    expect(sent(shown).at(-1)).toEqual(['POST', '/calendars', { link: LINK, name: 'Family trips', persona: 'p1', colour: 'sun', folder: { name: 'Family trips' } }])
+    expect(sent(shown).at(-1)).toEqual(['POST', '/calendars', { link: LINK, name: 'Family trips', persona: 'p1', colour: 'sun', folder: { name: 'Family trips' }, timeZone: 'Europe/Brussels' }])
   })
 
   it('lets the arrow keys go through the folders, and Enter choose one', async () => {

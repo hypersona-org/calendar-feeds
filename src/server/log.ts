@@ -7,6 +7,7 @@ export const EVENTS = {
   // The address of this request holds a code, and the platform keeps the details of what it calls an error.
   'connect.not_finished': 'warn',
   'request.failed': 'error',
+  'update.failed': 'warn',
 } as const
 
 export type Log = (event: keyof typeof EVENTS, error: unknown) => void

@@ -12,6 +12,10 @@ export default defineConfig(
   ...vue.configs['flat/essential'],
   { languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } } },
   {
+    // Leaving a field out of an object names it.
+    rules: { '@typescript-eslint/no-unused-vars': ['error', { ignoreRestSiblings: true }] },
+  },
+  {
     // Single-file components are typechecked by vue-tsc, and linted here without types.
     files: ['src/web/**/*.vue'],
     extends: [tseslint.configs.disableTypeChecked],

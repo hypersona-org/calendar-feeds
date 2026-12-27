@@ -1,66 +1,21 @@
-import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Home } from '../src/shared/api.ts'
 import { createApp } from '../src/server/app.ts'
-import { PersonStore, type Person, type Sql } from '../src/server/person/store.ts'
-import type { Settings } from '../src/server/settings.ts'
-import { Browser } from './browser.ts'
-import { FakeHypersona, newServiceKey } from './hypersona.ts'
+import type { Browser } from './browser.ts'
+import type { FakeHypersona } from './hypersona.ts'
+import { ADDRESS, NOOR, NOOR_AT_WORK, SAM, settings, World } from './world.ts'
 
-const ADDRESS = 'https://feeds.test'
-const settings: Settings = { address: ADDRESS, hypersona: 'https://hypersona.test', cookieKey: new Uint8Array(32).fill(7), serviceKey: await newServiceKey() }
-const NOOR = { person: 'noor', persona: 'family', name: 'Family' }
-const NOOR_AT_WORK = { person: 'noor', persona: 'work', name: 'Work' }
-const SAM = { person: 'sam', persona: 'home', name: 'Home' }
-
-let now: Date
-let people: Map<string, Person>
-let lines: unknown[][]
+let world: World
 let app: ReturnType<typeof createApp>
 let hypersona: FakeHypersona
-let tries: string[]
-let full: boolean
+let lines: unknown[][]
 
-function database(): Person {
-  let store = open()
-  function open(): PersonStore {
-    const db = new DatabaseSync(':memory:')
-    const sql: Sql = { exec: (query, ...values) => db.prepare(query).all(...values) }
-    return new PersonStore(sql)
-  }
-  const later = <T>(work: () => T) => new Promise<T>(resolve => resolve(work()))
-  return {
-    keep: (...given) => later(() => store.keep(...given)),
-    personas: since => later(() => store.personas(since)),
-    storage: (...given) => later(() => store.storage(...given)),
-    signOut: (...given) => later(() => store.signOut(...given)),
-    forget: () => later(() => { store = open() }),
-  }
-}
-
-const browser = () => new Browser(ADDRESS, request => app.request(request))
+const browser = () => world.browser()
 const home = async (someone: Browser): Promise<Home> => (await someone.go('/api/home')).json()
 
 beforeEach(() => {
-  now = new Date('2027-01-10T12:00:00Z')
-  people = new Map()
-  lines = []
-  tries = []
-  full = false
-  hypersona = new FakeHypersona(settings.hypersona, async () => (await app.request('/client.json')).json())
-  app = createApp({
-    settings,
-    page: () => Promise.resolve(new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } })),
-    person: (identifier) => {
-      if (!people.has(identifier)) people.set(identifier, database())
-      return people.get(identifier)!
-    },
-    mayTry: visitor => Promise.resolve(tries.push(visitor) > 0 && !full),
-    from: request => request.headers.get('From-IP') ?? '192.0.2.1',
-    fetch: hypersona.fetch,
-    log: (...line) => void lines.push(line),
-    now: () => now,
-  })
+  world = new World()
+  ;({ app, hypersona, lines } = world)
 })
 
 describe('the app', () => {
@@ -190,7 +145,7 @@ describe('connecting', () => {
 
     const late = browser()
     const slow = hypersona.approve((await late.go('/auth/sign-in')).headers.get('Location')!)
-    now = new Date(now.getTime() + 11 * 60_000)
+    world.now = new Date(world.now.getTime() + 11 * 60_000)
     expect((await late.go(slow)).headers.get('Location')).toBe('/?connect=failed')
   })
 
@@ -257,7 +212,7 @@ describe('a session', () => {
   })
 
   it('ends after twelve hours', async () => {
-    now = new Date(now.getTime() + 12 * 60 * 60_000 + 1_000)
+    world.now = new Date(world.now.getTime() + 12 * 60 * 60_000 + 1_000)
     expect((await noor.go('/api/home')).status).toBe(401)
   })
 
@@ -275,11 +230,11 @@ describe('a session', () => {
   it('ends on every device when the person signs out', async () => {
     const copy = browser()
     for (const [name, value] of noor.cookies) copy.cookies.set(name, value)
-    now = new Date(now.getTime() + 1_000)
+    world.now = new Date(world.now.getTime() + 1_000)
     expect((await noor.go('/api/sign-out', { method: 'POST' })).status).toBe(204)
     expect(noor.cookies.size).toBe(0)
     expect((await copy.go('/api/home')).status).toBe(401)
-    now = new Date(now.getTime() + 1_000)
+    world.now = new Date(world.now.getTime() + 1_000)
     await noor.connect(hypersona)
     expect((await home(noor)).personas).toHaveLength(1)
   })
@@ -288,11 +243,11 @@ describe('a session', () => {
     const copy = browser()
     const copyAgain = () => { for (const [name, value] of old) copy.cookies.set(name, value) }
     const old = [...noor.cookies]
-    now = new Date(now.getTime() + 1_000)
+    world.now = new Date(world.now.getTime() + 1_000)
     await noor.go('/api/sign-out', { method: 'POST' })
-    now = new Date(now.getTime() + 1_000)
+    world.now = new Date(world.now.getTime() + 1_000)
     await noor.connect(hypersona)
-    now = new Date(now.getTime() + 1_000)
+    world.now = new Date(world.now.getTime() + 1_000)
     copyAgain()
     expect((await copy.go('/api/sign-out', { method: 'POST' })).status).toBe(204)
     expect((await home(noor)).personas).toHaveLength(1)
@@ -321,7 +276,7 @@ describe('a session', () => {
     expect((await noor.go('/api/me', { method: 'DELETE' })).status).toBe(204)
     expect((await copy.go('/api/home')).status).toBe(401)
     expect((await copy.go('/api/me', { method: 'DELETE' })).status).toBe(401)
-    now = new Date(now.getTime() + 1_000)
+    world.now = new Date(world.now.getTime() + 1_000)
     await noor.connect(hypersona)
     expect((await home(noor)).personas).toHaveLength(1)
     expect((await copy.go('/api/home')).status).toBe(401)
@@ -334,7 +289,7 @@ describe('someone who tries too often', () => {
     hypersona.visitor = NOOR
     const back = hypersona.approve((await noor.go('/auth/sign-in')).headers.get('Location')!)
     const asked = hypersona.asked.length
-    full = true
+    world.full = true
     for (const address of ['/auth/sign-in', '/auth/connect', back]) {
       expect((await noor.go(address)).headers.get('Location')).toBe('/?connect=failed')
     }
@@ -346,7 +301,7 @@ describe('someone who tries too often', () => {
     for (const ip of ['2001:db8:1:2::1', '2001:DB8:1:2:ffff::9', '2001:db8:1:3::1', '192.0.2.7', '192.0.2.8']) {
       await app.request('/auth/sign-in', { headers: { 'From-IP': ip } })
     }
-    expect(tries).toEqual(['2001:db8:1:2', '2001:db8:1:2', '2001:db8:1:3', '192.0.2.7', '192.0.2.8'])
+    expect(world.tries).toEqual(['2001:db8:1:2', '2001:db8:1:2', '2001:db8:1:3', '192.0.2.7', '192.0.2.8'])
   })
 })
 
@@ -355,7 +310,8 @@ describe('when something else goes wrong', () => {
     const noor = browser()
     hypersona.visitor = NOOR
     await noor.connect(hypersona)
-    people.set(`${settings.hypersona}/cid/o/noor`, { ...database(), personas: () => Promise.reject(new Error('secret detail')) })
+    const noorsOwn = world.of(`${settings.hypersona}/cid/o/noor`)
+    noorsOwn.person = { ...noorsOwn.person, home: () => Promise.reject(new Error('secret detail')) }
     const answer = await noor.go('/api/home')
     expect(answer.status).toBe(500)
     expect(await answer.json()).toEqual({ error: 'failed' })
@@ -363,7 +319,7 @@ describe('when something else goes wrong', () => {
   })
 
   it('comes back when Hypersona cannot be reached', async () => {
-    const off = createApp({ settings, page: () => Promise.reject(new Error()), person: () => database(), fetch: () => Promise.reject(new Error('offline')), mayTry: () => Promise.resolve(true), from: () => '192.0.2.1', log: (...line) => void lines.push(line), now: () => now })
+    const off = createApp({ settings, page: () => Promise.reject(new Error()), person: () => world.of('nobody').person, fetch: () => Promise.reject(new Error('offline')), mayTry: () => Promise.resolve(true), from: () => '192.0.2.1', log: (...line) => void lines.push(line), now: () => world.now })
     const answer = await off.request('/auth/sign-in')
     expect(answer.headers.get('Location')).toBe('/?connect=failed')
     expect(lines).toMatchObject([['connect.not_started', { code: 'discovery_failed' }]])
