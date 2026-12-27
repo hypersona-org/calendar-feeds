@@ -6,7 +6,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['test/**/*.test.ts'],
-    exclude: ['test/browser/**'],
+    exclude: ['test/browser/**', 'test/worker/**'],
     coverage: {
       provider: 'v8',
       include: ['src/server/**/*.ts', 'src/web/src/lib/{days,sources}.ts'],

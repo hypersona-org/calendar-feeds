@@ -9,6 +9,11 @@
   "preview_urls": false,
   // The built page. The Worker answers first, so its headers and its routes hold for every address.
   "assets": { "directory": "dist/web", "binding": "ASSETS", "run_worker_first": true },
+  // One database for each person, made when they first connect a persona (src/worker/person.ts).
+  "durable_objects": { "bindings": [{ "name": "PEOPLE", "class_name": "PersonObject" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PersonObject"] }],
+  // The settings that are not secret. COOKIE_KEY and SERVICE_KEY are, and are never in a file of this repository.
+  "vars": { "DATABASES": "eu", "APP_URL": "https://calendars.hypersona.org", "HYPERSONA_URL": "https://app.hypersona.org" },
   // The platform's own line for each request holds the full address, and the address a sign-in returns to holds its
   // code. So those lines and the traces stay off.
   "observability": {

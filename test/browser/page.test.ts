@@ -39,6 +39,17 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await isSound(shown)
   })
 
+  it.each([['someone new', 401], ['someone who is signed in', HOME]])('says that connecting did not work to %s, once', async (_, home) => {
+    const shown = await open({ 'GET /home': home }, '/?connect=failed')
+    const notice = shown.page.getByText('That did not work')
+    await notice.waitFor()
+    await isSound(shown)
+    expect(new URL(shown.page.url()).search).toBe('')
+    await shown.page.reload()
+    await heading(shown.page, home === 401 ? 'Every calendar you have' : 'Running club').waitFor()
+    expect(await notice.count()).toBe(0)
+  })
+
   it('starts with a link, or with the Belgian public holidays', async () => {
     const shown = await open({ 'GET /home': EMPTY, 'POST /look': { problem: 'busy' } })
     await heading(shown.page, 'Which calendar comes first?').waitFor()
