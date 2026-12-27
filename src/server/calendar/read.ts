@@ -232,10 +232,21 @@ function lengthOf(block: Block): number {
 
 /** The rule as the file wrote it, when it is one a calendar shows: it repeats by the day or slower. */
 function ruleOf(line: string | undefined): string | undefined {
-  const rule = line?.slice(line.indexOf(':') + 1).trim().toUpperCase()
+  const rule = line?.slice(line.indexOf(':') + 1).trim().replace(/;$/u, '').toUpperCase()
   if (rule === undefined || rule.length > LONGEST.rule || !/^[A-Z0-9=;,+-]+$/u.test(rule)) return undefined
-  if (!/(?:^|;)FREQ=(?:DAILY|WEEKLY|MONTHLY|YEARLY)(?:;|$)/u.test(rule)) return undefined
+  if (!/^(?:DAILY|WEEKLY|MONTHLY|YEARLY)$/u.test(partsOf(rule)?.get('FREQ') ?? '')) return undefined
   return parsed(`RRULE:${rule}`) ? rule : undefined
+}
+
+/** The parts of a rule by name, or undefined when one is not a name and a value, or is there twice. */
+function partsOf(rule: string): Map<string, string> | undefined {
+  const parts = new Map<string, string>()
+  for (const part of rule.split(';')) {
+    const [name, value, more] = part.split('=')
+    if (!name || !value || more !== undefined || parts.has(name)) return undefined
+    parts.set(name, value)
+  }
+  return parts
 }
 
 // Putting the times of a series together
@@ -321,15 +332,17 @@ function kept(found: Found[], context: Context): Found[] {
   return found.filter(({ over }) => over > from)
 }
 
-/** A rule that is sure to end by its count: one time at least in each of its weeks, or on one day in seven. */
-const COUNTED = /^(?=.*COUNT=(\d+))(?=.*FREQ=(?:DAILY|WEEKLY))(?=(?:.*INTERVAL=(\d+))?)(?:;?(?:FREQ|COUNT|INTERVAL|BYDAY|WKST)=[^;]+)+$/u
+/** With only these parts a rule is sure to end by its count: it has a time in each of its weeks, or on one day in seven. */
+const COUNTED = new Set(['FREQ', 'COUNT', 'INTERVAL', 'BYDAY', 'WKST'])
 
 /** A moment after the last time of a rule, close enough to know that it is long over. */
 function lastOf(rule: string, at: number): number {
-  const [, year, month, day] = /(?:^|;)UNTIL=(\d{4})(\d\d)(\d\d)/u.exec(rule) ?? []
+  const parts = partsOf(rule)
+  const [, year, month, day] = /^(\d{4})(\d\d)(\d\d)/u.exec(parts?.get('UNTIL') ?? '') ?? []
   if (year !== undefined) return Date.UTC(Number(year), Number(month) - 1, Number(day)) + 2 * DAY
-  const [, count, interval] = COUNTED.exec(rule) ?? []
-  if (count !== undefined) return at + (Number(count) * Math.max(1, Number(interval ?? 1)) + 1) * 7 * DAY
+  const count = Number(parts?.get('COUNT'))
+  const counted = parts && /^(?:DAILY|WEEKLY)$/u.test(parts.get('FREQ') ?? '') && [...parts.keys()].every(name => COUNTED.has(name))
+  if (counted && count > 0) return at + (count * Math.max(1, Number(parts.get('INTERVAL') ?? 1)) + 1) * 7 * DAY
   return Number.POSITIVE_INFINITY
 }
 
@@ -391,16 +404,20 @@ function zoneFinder(zones: string[], home: string, { timeZone, now }: Options): 
   }
 }
 
-/** Only rules such as "the last Sunday of March" are followed: any other could name more changes than can be counted. */
-const YEARLY = /^RRULE:(?=.*FREQ=YEARLY)(?=.*BYMONTH=\d)(?=.*BYDAY=[+-]?\d)(?:;?(?:FREQ=YEARLY|INTERVAL=1|BYMONTH=(?:[1-9]|1[0-2])|BYDAY=[+-]?[1-5](?:SU|MO|TU|WE|TH|FR|SA)|WKST=[A-Z]{2}|UNTIL=\d{8}(?:T\d{6}Z?)?))+$/iu
-
 const MOST_RULES = 20
+/** The clocks of today are all that is asked for, so older rules begin here. This year has a 29 February. */
+const RULES_FROM = 1972
 
+/**
+ * A zone the file wrote out, or undefined when its rules cannot be followed. The rules are looked at after the text was
+ * parsed, because the parser reads some text in ways a pattern would miss.
+ */
 function writtenZone(text: string): ICAL.Timezone | undefined {
-  const rules = text.split('\r\n').filter(line => /^(?:RRULE|EXRULE)\b/iu.test(line))
-  if (rules.length > MOST_RULES || !rules.every(rule => YEARLY.test(rule))) return undefined
   try {
-    return new ICAL.Timezone(ICAL.Component.fromString(text.replace(/^BEGIN:(STANDARD|DAYLIGHT)$.*?^END:\1$/gimsu, sinceThen)))
+    const zone = ICAL.Component.fromString(text)
+    const ruled = zone.getAllSubcomponents().filter(part => part.hasProperty('rrule'))
+    if (ruled.length > MOST_RULES || !ruled.every(startLater)) return undefined
+    return new ICAL.Timezone(zone)
   }
   catch {
     return undefined
@@ -408,14 +425,23 @@ function writtenZone(text: string): ICAL.Timezone | undefined {
 }
 
 /**
- * A part of a zone, with its yearly rules from 1972 on. Every change of the clocks since a rule began is worked out, and
- * files begin in 1601 or in the year 1. Only the clocks of today are asked for. 1972 has a 29 February.
+ * Lets the yearly rule of a part begin in 1972 at the earliest: every change of the clocks since its start is worked out,
+ * and files begin in 1601 or in the year 1. Says whether the rule can be followed.
  */
-function sinceThen(part: string): string {
-  if (!/^RRULE/imu.test(part)) return part
-  return part
-    .replace(/^RRULE:.*UNTIL=(\d{4}).*\r?\n/gimu, (rule, year: string) => Number(year) < 1972 ? '' : rule)
-    .replace(/^(DTSTART[^:\r\n]*:)(\d{4})/imu, (whole, name: string, year: string) => Number(year) < 1972 ? `${name}1972` : whole)
+function startLater(part: ICAL.Component): boolean {
+  const start = part.getFirstPropertyValue('dtstart')
+  const rule = part.getFirstPropertyValue('rrule')
+  if (!(start instanceof ICAL.Time) || !(rule instanceof ICAL.Recur) || !isYearly(rule)) return false
+  if (rule.until && rule.until.year < RULES_FROM) part.removeAllProperties('rrule')
+  else if (start.year < RULES_FROM) start.year = RULES_FROM
+  return true
+}
+
+/** Only rules such as "the last Sunday of March" are followed: any other could name more changes than can be counted. */
+function isYearly({ freq, interval, count, parts }: ICAL.Recur): boolean {
+  const { BYMONTH: months, BYDAY: days, ...others } = parts as Record<string, unknown[] | undefined>
+  return freq === 'YEARLY' && interval === 1 && !count && Object.keys(others).length === 0
+    && months?.length === 1 && days?.length === 1 && /^[+-]?[1-5][A-Z]{2}$/u.test(String(days[0]))
 }
 
 function rulesOf(zone: ICAL.Timezone): Rules {

@@ -193,9 +193,13 @@ describe('a repeating event', () => {
   })
 
   it('shows once what repeats by the hour or faster, or by a rule that cannot be read', () => {
-    for (const rule of ['FREQ=SECONDLY', 'FREQ=MINUTELY', 'FREQ=HOURLY', 'FREQ=SOMETIMES', 'FREQ=WEEKLY;COUNT=many', 'nonsense', 'FREQ=DAILY\\nX:1']) {
+    for (const rule of ['FREQ=SECONDLY', 'FREQ=MINUTELY', 'FREQ=HOURLY', 'FREQ=SOMETIMES', 'FREQ=WEEKLY;COUNT=many', 'nonsense', 'FREQ=DAILY\\nX:1', 'FREQ=DAILY;WKST=MO=COUNT=5', 'FREQ=DAILY;COUNT=5;COUNT=6', 'FREQ=DAILY;;COUNT=5']) {
       expect(one('UID:a', 'DTSTART:20270112T160000Z', `RRULE:${rule}`)).not.toHaveProperty('recurrence')
     }
+  })
+
+  it('takes a rule that ends in a semicolon', () => {
+    expect(one('UID:a', 'DTSTART:20270112T160000Z', 'RRULE:FREQ=WEEKLY;')).toMatchObject({ recurrence: 'FREQ=WEEKLY' })
   })
 
   it('is gone when the whole series is cancelled', () => {
@@ -334,6 +338,11 @@ describe('a file that cannot be trusted', () => {
       written: calendar(...yearly('Mine', 1), ...Array.from({ length: 100 }, (_, i) => event(`DTSTART;TZID=Zone ${i}:20270201T100000`)),
         ...Array.from({ length: 19_000 }, (_, i) => event(`UID:${i}`, 'DTSTART;TZID=Mine:20270201T100000'))),
       ancient: calendar(...Array.from({ length: 50 }, (_, i) => yearly(`Zone ${i}`, 20)).flat(), ...Array.from({ length: 5_000 }, (_, i) => event(`UID:${i}`, `DTSTART;TZID=Zone ${i % 50}:20270201T100000`))),
+      quoted: ruled(50, part => part.map(line => line.replace('DTSTART:', 'DTSTART;X-A=":":'))),
+      spaced: ruled(50, part => part.map(line => line.replace('END:STANDARD', 'END:STANDARD '))),
+      inner: ruled(50, part => [part[0]!, 'BEGIN:X', 'DTSTART:20200101T000000', 'END:X', ...part.slice(1)]),
+      indented: ruled(50, part => part.flatMap(line => line.startsWith('RRULE') ? ['', `  ${line}`, line] : [line])),
+      counted: calendar(event('UID:a', 'DTSTART:20270201T100000Z', `RRULE:FREQ=DAILY;COUNT=5;WKST=MO${'=COUNT'.repeat(150)}=;BYMONTH=1`)),
       ruled: calendar(...Array.from({ length: 50 }, (_, i) => yearly(`Zone ${i}`, 32)).flat(), ...Array.from({ length: 50 }, (_, i) => event(`UID:${i}`, `DTSTART;TZID=Zone ${i}:20270201T100000`))),
     }
     for (const [name, text] of Object.entries(files)) {
@@ -361,6 +370,16 @@ describe('a file that cannot be trusted', () => {
     const letters = [...'america/argentina/comodrivadavia']
     const mixed = (number: number) => letters.map((letter, i) => (number >> (i % 17)) & 1 ? letter.toUpperCase() : letter).join('')
     return calendar(...Array.from({ length: 20_000 }, (_, i) => event(`UID:${i}`, `DTSTART;TZID=${mixed(from + i)}:20270201T100000`)))
+  }
+
+  /** Zones with rules since the year 1, each used once, with every part of them written in another way. */
+  function ruled(zones: number, change: (part: string[]) => string[]): string {
+    const zone = (name: string) => {
+      const lines = yearly(name, 20)
+      const parts = Array.from({ length: 20 }, (_, i) => change(lines.slice(2 + i * 6, 8 + i * 6)))
+      return [...lines.slice(0, 2), ...parts.flat(), 'END:VTIMEZONE']
+    }
+    return calendar(...Array.from({ length: zones }, (_, i) => zone(`Zone ${i}`)).flat(), ...Array.from({ length: zones }, (_, i) => event(`UID:${i}`, `DTSTART;TZID=Zone ${i}:20270201T100000`)))
   }
 
   /** A zone of the file's own, like no other, with yearly rules since the year 1. */
