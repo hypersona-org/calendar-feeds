@@ -78,7 +78,13 @@ export type LinkProblem =
   | 'too_slow'
   | 'too_large'
 
-/** `POST /api/look` with `{ link }`: what a link holds, before anything is kept. */
+/** `POST /api/look`: what a link holds, before anything is kept. */
+export interface LookAt {
+  link: string
+  /** Where the person is, by its IANA name: a calendar can leave out in which time zone it is. */
+  timeZone: string
+}
+
 export type Look = { found: Found } | { problem: LinkProblem }
 
 export interface Found {
@@ -102,6 +108,7 @@ export interface NewCalendar {
   /** A folder that exists, or the name of a new one. */
   folder: { id: string } | { name: string }
   colour: Colour
+  timeZone: string
 }
 
 /** Stands for the Belgian public holidays, which this service knows itself. */

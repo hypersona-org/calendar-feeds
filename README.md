@@ -18,7 +18,30 @@ It is also an example for developers: it shows how a service works on a person's
 
 ### What is kept here
 
-Each person has a database of their own, a Cloudflare Durable Object in the EU. It holds the address and the name of each persona they connected, when, whether the app may work while they are away, and when they last signed out. `DELETE /api/me` removes all of it. No calendar link, no event and no token is in it.
+Each person has a database of their own, a Cloudflare Durable Object in the EU. It holds:
+
+- of each persona they connected: its address and name, when, and whether the app may work while they are away;
+- of each calendar they follow: its name, folder, colour, website and time zone, how its last ten updates went, and what the website calls the version read last;
+- of each event that was written: where it is in Hypersona, when it begins and is over, and whether it repeats. The event's own name and content are there only as a hash, which shows that it changed;
+- when they last signed out, and how many links they opened this hour.
+
+The calendars' links and the events themselves are in the person's Hypersona only, and no token is kept anywhere. What an event says is read from Hypersona for the page, and forgotten again when the app goes to sleep. `DELETE /api/me` removes all of it. What is in Hypersona stays there.
+
+### How a calendar stays up to date
+
+`src/server/calendars/` does this for each person apart, and Cloudflare wakes that person's database when the next calendar's time has come.
+
+1. It reads the synced calendar in Hypersona, so a change made there counts: another name, a pause, or that it was deleted.
+2. It opens the link, and asks only for what is new when the website can tell.
+3. It writes what changed, and remembers each event as soon as it is written. An update that is broken off goes on the next time, and no event is added twice.
+
+- Calendars are updated every hour, give or take five minutes. **Update now** works once a minute, and a person opens at most 60 links an hour and follows at most 20 calendars.
+- A website that fails is tried again after one hour, two hours, four, up to a day. The page asks for a new link when the link itself was wrong for a day, or when nothing came for two weeks. After two weeks it is no longer tried.
+- Of each calendar the first 2,000 events count, from one year back.
+- An event that the person or another app took out of its synced calendar is left alone, and so are the people who were added to one.
+- Deleting the folder in Hypersona pauses its calendar. Resuming makes a new folder.
+- Following a calendar again takes over the events that stayed.
+- Without the person's permission nothing is asked of Hypersona or of a website, until they connect the persona again.
 
 ### Settings
 
@@ -41,6 +64,7 @@ A line is one of these events with the name, the code and the status of an error
 | `connect.not_started` | Hypersona could not be asked to sign someone in. |
 | `connect.not_finished` | Someone came back from Hypersona and could not be signed in. |
 | `request.failed` | Anything else went wrong while answering. |
+| `update.failed` | An update could not be finished. It is tried again within about an hour. |
 
 ### How a link is opened
 
@@ -101,8 +125,8 @@ The browser tests need Chromium once: `npx playwright install chromium`. To use 
 | `src/server/` | The server. It knows nothing of Cloudflare. |
 | `src/worker/` | The Worker: it gives the server what the platform offers. |
 | `src/web/` | The page. |
-| `src/shared/api.ts` | What the page and the server say to each other. The server answers the first of these requests; the ones about calendars are still to come. |
-| `test/` | The tests. `test/browser/` opens the built page on a computer and a phone, with a made-up family behind it. `test/worker/` runs the built Worker, with a made-up Hypersona (`test/hypersona.ts`) outside it. |
+| `src/shared/api.ts` | What the page and the server say to each other. |
+| `test/` | The tests. `test/browser/` opens the built page on a computer and a phone, with a made-up family behind it. `test/worker/` runs the built Worker, with a made-up Hypersona (`test/hypersona.ts` and `test/storages.ts`) outside it. `test/world.ts` puts the whole app together with a clock of its own. |
 
 ## Report a security problem
 
