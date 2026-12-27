@@ -1,14 +1,44 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
+import { createMiddleware } from 'hono/factory'
 import { secureHeaders } from 'hono/secure-headers'
+import type { StartOptions } from '@hypersona-org/sdk/oauth'
+import type { Home } from '../shared/api.ts'
+import { CALLBACK, CLIENT_DOCUMENT, clientDocument } from './auth/client.ts'
+import { Cookies, PENDING, SESSION, type Session } from './auth/cookies.ts'
+import { Hypersona } from './auth/hypersona.ts'
+import { visitorOf } from './auth/visitor.ts'
+import type { Log } from './log.ts'
+import type { Person } from './person/store.ts'
+import type { Settings } from './settings.ts'
 
-export interface Web {
+/** What the server needs from the place it runs. */
+export interface Surroundings {
+  settings: Settings
   /** Answers a request for a file of the page. */
-  fetch(request: Request): Promise<Response>
+  page: (request: Request) => Promise<Response>
+  /** The database of one person, by their identifier. */
+  person: (identifier: string) => Person
+  /** Counts one more try to sign in, and says whether this visitor may. */
+  mayTry: (visitor: string) => Promise<boolean>
+  /** The IP address a request came from. */
+  from: (request: Request) => string
+  /** Reaches Hypersona. */
+  fetch: typeof fetch
+  log: Log
+  now: () => Date
 }
 
+interface Variables { Variables: { session: Session } }
+
+const COOKIE = { path: '/', secure: true, httpOnly: true, sameSite: 'Lax' } as const
+
 /** Every address the app answers. It knows nothing of Cloudflare: `src/worker/index.ts` gives it what it needs. */
-export function createApp(web: Web): Hono {
-  const app = new Hono()
+export function createApp({ settings, page, person, mayTry, from, fetch, log, now }: Surroundings) {
+  const cookies = new Cookies(settings.cookieKey, now)
+  const hypersona = new Hypersona(settings, fetch, now)
+  const app = new Hono<Variables>()
 
   app.use(secureHeaders({
     // Only what the page itself needs: its own files, and no page of another site may frame it.
@@ -29,17 +59,114 @@ export function createApp(web: Web): Hono {
     strictTransportSecurity: 'max-age=31536000; includeSubDomains',
     permissionsPolicy: { camera: [], geolocation: [], microphone: [] },
   }))
+  for (const own of ['/healthz', '/auth/*', '/api/*']) {
+    app.use(own, async (c, next) => {
+      await next()
+      c.header('Cache-Control', 'no-store')
+    })
+  }
 
-  app.get('/healthz', c => c.json({ status: 'ok' }, 200, { 'Cache-Control': 'no-store' }))
+  app.get('/healthz', c => c.json({ status: 'ok' }))
+  app.get(CLIENT_DOCUMENT, c => c.json(clientDocument(settings), 200, { 'Cache-Control': 'no-cache' }))
 
-  // An address of the API that does not exist is never answered with the page.
-  app.all('/api/*', c => c.json({ error: 'not_found' }, 404, { 'Cache-Control': 'no-store' }))
+  async function toHypersona(c: Context<Variables>, options: StartOptions): Promise<Response> {
+    try {
+      const { to, pending } = await hypersona.start(options)
+      setCookie(c, PENDING.name, await cookies.sealPending(pending), { ...COOKIE, maxAge: PENDING.seconds })
+      return c.redirect(to)
+    }
+    catch (error) {
+      log('connect.not_started', error)
+      return c.redirect('/?connect=failed')
+    }
+  }
+
+  // Hypersona counts what it is asked by the address it comes from, which is the same for everyone who uses this app. So
+  // nobody may use that up alone: whoever tries too often is stopped before Hypersona is asked anything.
+  app.use('/auth/*', async (c, next) => {
+    if (!await mayTry(visitorOf(from(c.req.raw)))) return c.redirect('/?connect=failed')
+    return next()
+  })
+
+  app.get('/auth/sign-in', c => toHypersona(c, {}))
+
+  /** Connects one more persona, or with `persona` one they connected before, whose access they may have taken back. */
+  app.get('/auth/connect', async (c) => {
+    const id = c.req.query('persona')
+    if (id === undefined) return toHypersona(c, { persona: 'ask' })
+    const session = await cookies.openSession(getCookie(c, SESSION.name))
+    const storage = session && await person(session.person).storage(session.since, id)
+    // Hypersona does not ask again by itself when someone stopped the app, so it is asked to show its page.
+    return toHypersona(c, storage === undefined ? {} : { loginHint: storage, review: true })
+  })
+
+  app.get(CALLBACK, async (c) => {
+    const pending = await cookies.openPending(getCookie(c, PENDING.name))
+    deleteCookie(c, PENDING.name, COOKIE)
+    if (pending === undefined) return c.redirect('/?connect=failed')
+    try {
+      // Whoever Hypersona names is signed in from here on. A person never gets a persona of the one before them.
+      const { person: identifier, storage, name, allowed } = await hypersona.finish(settings.address + CALLBACK + new URL(c.req.url).search, pending)
+      await person(identifier).keep(now().getTime(), storage, name, allowed)
+      setCookie(c, SESSION.name, await cookies.sealSession(identifier), { ...COOKIE, maxAge: SESSION.seconds })
+      return c.redirect('/')
+    }
+    catch (error) {
+      if ((error as { code?: unknown }).code === 'access_denied') return c.redirect('/')
+      log('connect.not_finished', error)
+      return c.redirect('/?connect=failed')
+    }
+  })
+
+  // What changes something has to come from the app's own page.
+  app.use('/api/*', async (c, next) => {
+    if (c.req.method !== 'GET' && c.req.header('Origin') !== settings.address) return c.json({ error: 'cross_site' }, 403)
+    return next()
+  }, bodyLimit({ maxSize: 10_000, onError: c => c.json({ error: 'too_large' }, 413) }))
+
+  app.use('/api/*', createMiddleware<Variables>(async (c, next) => {
+    const session = await cookies.openSession(getCookie(c, SESSION.name))
+    if (!session) return c.json({ error: 'signed_out' }, 401)
+    c.set('session', session)
+    return next()
+  }))
+
+  app.get('/api/home', async (c) => {
+    const { person: identifier, since } = c.var.session
+    const personas = await person(identifier).personas(since)
+    if (!personas) return c.json({ error: 'signed_out' }, 401)
+    return c.json({ personas, calendars: [] } satisfies Home)
+  })
+
+  app.post('/api/sign-out', async (c) => {
+    const { person: identifier, since } = c.var.session
+    await person(identifier).signOut(since, now().getTime())
+    deleteCookie(c, SESSION.name, COOKIE)
+    return c.body(null, 204)
+  })
+
+  /** Removes everything the app keeps about the person. What is in their Hypersona stays there. */
+  app.delete('/api/me', async (c) => {
+    const { person: identifier, since } = c.var.session
+    const kept = person(identifier)
+    if (!await kept.personas(since)) return c.json({ error: 'signed_out' }, 401)
+    await kept.forget()
+    deleteCookie(c, SESSION.name, COOKIE)
+    return c.body(null, 204)
+  })
+
+  // An address of the API or of signing in that does not exist is never answered with the page.
+  for (const own of ['/api/*', '/auth/*']) app.all(own, c => c.json({ error: 'not_found' }, 404))
 
   app.on(['GET', 'HEAD'], '*', async c => {
-    const found = await web.fetch(c.req.raw)
+    const found = await page(c.req.raw)
     return new Response(found.body, found)
   })
 
   app.notFound(c => c.json({ error: 'not_found' }, 404))
+  app.onError((error, c) => {
+    log('request.failed', error)
+    return c.json({ error: 'failed' }, 500)
+  })
   return app
 }

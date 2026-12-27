@@ -40,6 +40,17 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await isSound(shown)
   })
 
+  it.each([['someone new', 401], ['someone who is signed in', HOME]])('says that connecting did not work to %s, once', async (_, home) => {
+    const shown = await open({ 'GET /home': home }, '/?connect=failed')
+    const notice = shown.page.getByText('That did not work')
+    await notice.waitFor()
+    await isSound(shown)
+    expect(new URL(shown.page.url()).search).toBe('')
+    await shown.page.reload()
+    await heading(shown.page, home === 401 ? 'Every calendar you have' : 'Running club').waitFor()
+    expect(await notice.count()).toBe(0)
+  })
+
   it('starts with a link, or with the Belgian public holidays', async () => {
     const shown = await open({ 'GET /home': EMPTY, 'POST /look': { problem: 'busy' } })
     await heading(shown.page, 'Which calendar comes first?').waitFor()
@@ -198,6 +209,15 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     const shown = await open({ 'GET /home': { personas: PERSONAS.map(persona => ({ ...persona, connected: false })), calendars: PROBLEMS.calendars } })
     await shown.page.getByRole('link', { name: 'Connect another persona' }).waitFor()
     expect(await button(shown.page, 'Add a calendar').count()).toBe(0)
+    await isSound(shown)
+  })
+
+  it('says what to switch on when the only persona may not be updated', async () => {
+    const persona = { ...PERSONAS[0]!, connected: false }
+    const shown = await open({ 'GET /home': { personas: [persona], calendars: [] } })
+    await shown.page.getByText(`${persona.name} is not connected`).waitFor()
+    await shown.page.getByText('In Hypersona, switch on “Works while you’re away”.').waitFor()
+    expect(await shown.page.getByRole('link', { name: `Connect ${persona.name}` }).getAttribute('href')).toBe(`/auth/connect?persona=${persona.id}`)
     await isSound(shown)
   })
 

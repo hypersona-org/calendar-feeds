@@ -69,7 +69,7 @@ function isPublicV4([a, b, c]: [number, number, number, number]): boolean {
 }
 
 /** The eight numbers of an IPv6 address, or undefined when it is none. */
-function wordsOf(ip: string): number[] | undefined {
+export function wordsOf(ip: string): number[] | undefined {
   if (!ip.includes(':') || !URL.canParse(`https://[${ip}]/`)) return undefined
   const [head = '', tail] = new URL(`https://[${ip}]/`).hostname.slice(1, -1).split('::')
   const words = (part: string) => part === '' ? [] : part.split(':').map(word => Number.parseInt(word, 16))

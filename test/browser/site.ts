@@ -10,8 +10,17 @@ import { NOW } from './family.ts'
 const DIST = new URL('../../dist/web/', import.meta.url).pathname
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' }
 
+// The page asks the made-up API of each test, so nothing here reaches Hypersona or a database.
+const unused = () => { throw new Error('Not in these tests') }
 const app = createApp({
-  async fetch(request) {
+  settings: { address: 'http://localhost', hypersona: 'https://hypersona.test', cookieKey: new Uint8Array(32), serviceKey: { kid: 'none' } },
+  person: unused,
+  mayTry: unused,
+  from: unused,
+  fetch: unused,
+  log: unused,
+  now: () => new Date(NOW),
+  async page(request) {
     const path = normalize(new URL(request.url).pathname)
     const file = extname(path) in TYPES ? path : '/index.html'
     return new Response(new Uint8Array(await readFile(join(DIST, file))), { headers: { 'Content-Type': TYPES[extname(file)]! } })

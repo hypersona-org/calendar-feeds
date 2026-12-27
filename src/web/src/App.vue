@@ -8,9 +8,12 @@ import DetailScreen from './components/DetailScreen.vue'
 import EmptyScreen from './components/EmptyScreen.vue'
 import HomeScreen from './components/HomeScreen.vue'
 import LandingScreen from './components/LandingScreen.vue'
+import NoticeBar from './components/NoticeBar.vue'
 import { api, NotFound, SignedOut } from './lib/api.ts'
 import { SOURCES } from './lib/sources.ts'
 import { useNow } from './lib/screen.ts'
+
+const NOT_CONNECTED = { title: 'That did not work', text: 'Try again in a moment.' }
 
 const now = useNow()
 const state = ref<'loading' | 'signed_out' | 'failed' | 'ready'>('loading')
@@ -18,6 +21,8 @@ const home = shallowRef<Home>()
 const path = ref(location.pathname)
 const adding = ref<{ link?: string, source?: Source }>()
 const added = ref<string>()
+/** The server sent the person back because it could not connect them (`/?connect=failed`). */
+const notConnected = ref(new URLSearchParams(location.search).get('connect') === 'failed')
 
 /** The calendar whose own page is open. */
 const open = computed(() => /^\/calendars\/([^/]+)$/u.exec(path.value)?.[1])
@@ -44,6 +49,7 @@ function go(to: string): void {
   if (to !== path.value) history.pushState(null, '', to)
   path.value = to
   added.value = undefined
+  notConnected.value = false
   scrollTo(0, 0)
 }
 
@@ -86,6 +92,7 @@ function moved(): void {
 
 onMounted(async () => {
   addEventListener('popstate', moved)
+  if (notConnected.value) history.replaceState(null, '', location.pathname)
   await load()
   // The address that a phone sent to a computer, to follow the steps there.
   const source = SOURCES.find(one => one === new URLSearchParams(location.search).get('add'))
@@ -97,11 +104,13 @@ onScopeDispose(() => removeEventListener('popstate', moved))
 <template>
   <div v-if="state === 'signed_out'">
     <AppHeader :signed-in="false" />
+    <NoticeBar v-if="notConnected" v-bind="NOT_CONNECTED" class="mx-4 sm:mx-10" />
     <LandingScreen :now="now" />
     <AppFoot />
   </div>
   <div v-else class="flex min-h-screen flex-col">
     <AppHeader :signed-in="state === 'ready'" :can-add="state === 'ready' && !open && connected.length > 0 && home!.calendars.length > 0" @add="adding = {}" @home="go('/')" @sign-out="signOut" />
+    <NoticeBar v-if="notConnected" v-bind="NOT_CONNECTED" class="mx-4 sm:mx-10" />
     <div v-if="state === 'failed'" class="mx-auto my-24 max-w-md px-5 text-center" role="alert">
       <h1>We can’t reach your calendars</h1>
       <p class="mt-3 mb-6 text-lg text-muted">Your events are safe in your Hypersona. Try again in a moment.</p>
