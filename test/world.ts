@@ -32,6 +32,8 @@ export class World {
   countingFails = false
   /** What each website answers, by address. A number is a status without anything else. */
   readonly web = new Map<string, string | number | ((options: RequestInit) => Response)>()
+  /** Where every website of this world is. */
+  ips: string[] = []
   /** The addresses that were opened. */
   readonly opened: string[] = []
   readonly inside = new Map<string, Inside>()
@@ -92,7 +94,7 @@ export class World {
       store: new CalendarStore(sql),
       hypersona: new Hypersona(settings, this.hypersona.fetch, () => this.now),
       internet: {
-        resolve: () => Promise.resolve(['93.184.215.14']),
+        resolve: () => Promise.resolve(this.ips),
         fetch: (url, options) => {
           this.opened.push(url)
           const answer = this.web.get(url)

@@ -3,7 +3,7 @@
  * writes that to the person's Hypersona. It may be broken off at any moment. What was written is remembered at once, so
  * the next update goes on where this one stopped.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomInt } from 'node:crypto'
 import { HOLIDAYS_LINK, type LinkProblem } from '../../shared/api.ts'
 import { belgianHolidays } from '../calendar/holidays.ts'
 import { CalendarError, readCalendar, type CalendarEvent, type Reading } from '../calendar/read.ts'
@@ -15,7 +15,8 @@ import { parallel } from './parallel.ts'
 import { dataOf, eventOf, type PersonaStorage, type SyncedCalendar } from './storage.ts'
 import type { CalendarStore, KeptEvent, Row } from './store.ts'
 
-const HOUR = 60 * 60_000
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
 /** Events of one calendar. */
 export const MOST_EVENTS = 2_000
 /** After this long without a calendar behind it, a link is no longer tried. */
@@ -140,7 +141,7 @@ function failed(row: Row, problem: LinkProblem, store: CalendarStore, now: numbe
 
 /** An hour from now, give or take, so that calendars added together are not read together for ever. */
 export function soon(now: number): number {
-  return now + HOUR + Math.round((Math.random() - 0.5) * 10 * 60_000)
+  return now + HOUR + randomInt(-5 * MINUTE, 5 * MINUTE)
 }
 
 /** What the app remembers of an event that is in Hypersona. */

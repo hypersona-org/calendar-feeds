@@ -18,6 +18,7 @@ const latest = async (id: string) => (await page.details(id)).updates[0]
 
 beforeEach(async () => {
   world = new World()
+  world.ips = ['93.184.215.14']
   noor = await world.connected(NOOR)
   page = new Page(world, noor)
   family = world.hypersona.storage(NOOR)
