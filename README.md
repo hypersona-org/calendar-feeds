@@ -8,6 +8,16 @@ Calendar Feeds is one Cloudflare Worker: a [Hono](https://hono.dev) server and a
 
 It is also an example for developers: it shows how a service works on a person's data while that person is away, with a permission they gave and can take back.
 
+### How a link is opened
+
+A person pastes any address, and this service opens it. `openLink` in `src/server/link/open.ts` keeps that safe.
+
+- Only a public website is opened: https on its standard port, by name. IP addresses, names of private networks, addresses with a password in them and Hypersona's own domains are refused. `webcal://` and `http://` are opened as https.
+- The name is looked up first, and every IP address it has must be public. The request looks the name up again, so a name can change in between. A Worker has no private network that such a change could reach.
+- Each address a website sends us on to is checked the same way, five at most.
+- It stops at 5 MB or after 10 seconds, counted while the answer comes in.
+- The request holds no cookie and nothing about the person. What goes wrong is one of a few fixed words, never the address or what the server said.
+
 ### How a calendar file is read
 
 `readCalendar` in `src/server/calendar/read.ts` turns an iCalendar file (RFC 5545) into events.

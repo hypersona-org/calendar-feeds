@@ -14,10 +14,8 @@ describe('the app', () => {
   it('answers every address with the headers that protect the page', async () => {
     for (const address of ['/', '/healthz', '/api/nothing']) {
       const { headers } = await app.request(address)
-      const policy = headers.get('Content-Security-Policy') ?? ''
-      expect(policy).toContain("default-src 'none'")
-      expect(policy).toContain("frame-ancestors 'none'")
-      expect(policy).not.toContain('unsafe')
+      // The whole policy, so that a source someone adds is noticed here.
+      expect(headers.get('Content-Security-Policy')).toBe("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
       expect(headers.get('X-Frame-Options')).toBe('DENY')
       expect(headers.get('X-Content-Type-Options')).toBe('nosniff')
       expect(headers.get('Referrer-Policy')).toBe('no-referrer')
