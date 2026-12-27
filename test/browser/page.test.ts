@@ -129,6 +129,7 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await notice.waitFor()
     await shown.page.getByLabel('The calendar’s link').fill('https://school.example/agenda.ics')
     await notice.waitFor({ state: 'detached' })
+    expect(await shown.page.getByLabel('The calendar’s link').inputValue()).toBe('https://school.example/agenda.ics')
   })
 
   it('says which calendars need something', async () => {
@@ -214,5 +215,6 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     answers['GET /home'] = HOME
     await button(shown.page, 'Try again').click()
     await heading(shown.page, 'Running club').waitFor()
+    expect(await heading(shown.page, 'We can’t reach your calendars').count()).toBe(0)
   })
 })

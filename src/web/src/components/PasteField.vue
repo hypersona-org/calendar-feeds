@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowRight, Link, X } from '@lucide/vue'
-import { computed, onMounted, useTemplateRef } from 'vue'
+import { computed, nextTick, onMounted, useTemplateRef } from 'vue'
 import { pageInstead } from '../lib/sources.ts'
 import SourceMark from './SourceMark.vue'
 
@@ -13,8 +13,11 @@ const input = useTemplateRef('input')
 const source = computed(() => pageInstead(link.value))
 const canPaste = typeof navigator.clipboard?.readText === 'function'
 
-onMounted(() => {
-  if (props.focus) input.value?.focus()
+onMounted(async () => {
+  if (!props.focus) return
+  // A dialog around this field opens after it is mounted, and moves the focus to its first button.
+  await nextTick()
+  input.value?.focus()
 })
 
 function done(text: string): void {
@@ -50,7 +53,7 @@ function clear(): void {
     <SourceMark v-if="source" :source="source" />
     <Link v-else aria-hidden="true" />
     <!-- Not type="url": webcal:// and an address without https:// are fine too. -->
-    <input ref="input" :autofocus="focus" v-model="link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="The calendar’s link" placeholder="Paste the calendar’s link" class="min-w-0 flex-1 truncate outline-none placeholder:text-muted" :readonly="busy" @paste="pasted">
+    <input ref="input" v-model="link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="The calendar’s link" placeholder="Paste the calendar’s link" class="min-w-0 flex-1 truncate outline-none placeholder:text-muted" :readonly="busy" @paste="pasted">
     <span v-if="busy" class="pr-3 text-sm font-[650] text-muted" role="status">Looking…</span>
     <template v-else-if="link">
       <button v-if="!wrong" type="submit" class="grid size-[46px] place-items-center rounded-full bg-ink text-white" aria-label="Look at this calendar"><ArrowRight /></button>
