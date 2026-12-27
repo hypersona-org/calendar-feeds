@@ -6,11 +6,11 @@
  * start it had, and a moved time is an event of its own, which names that start in `occurrence`.
  */
 import ICAL from 'ical.js'
-import { blocksOf, type Block } from './lines.ts'
+import { blocksOf, CalendarError, type Block } from './lines.ts'
 import { plainText, webAddress } from './text.ts'
 import { momentIn, utcOf, written, zoneLike, zoneNamed, type Local, type Rules } from './zones.ts'
 
-export { CalendarError } from './lines.ts'
+export { CalendarError }
 
 export interface CalendarEvent {
   /** Names the event within its calendar, the same at every reading. */
@@ -73,6 +73,8 @@ interface Draft {
 const DAY = 24 * 60 * 60_000
 const LONGEST = { summary: 500, location: 1_000, description: 10_000, uid: 1_000, rule: 1_000 }
 const MOST_EXCEPTIONS = 1_000
+/** Times of all events together. A file that names more takes too long to work out, and is refused whole. */
+const MOST_TIMES = 50_000
 
 export function readCalendar(text: string, options: Options): Reading {
   const { calendar, events, zones } = blocksOf(text)
@@ -80,7 +82,7 @@ export function readCalendar(text: string, options: Options): Reading {
   const said = named === undefined ? undefined : zoneNamed(named, options.timeZone)
   // Many calendars say UTC when nobody chose a zone.
   const home = said === undefined || said === 'UTC' ? options.timeZone : said
-  const context: Context = { ...options, home, zoneOf: zoneFinder(zones, home, options) }
+  const context: Context = { ...options, home, zoneOf: zoneFinder(zones, home, options), times: 0 }
 
   let unreadable = 0
   const drafts: Draft[] = []
@@ -105,6 +107,8 @@ interface Context extends Options {
   /** The zone the calendar says it is in, else the person's. */
   home: string
   zoneOf: (name: string) => string
+  /** How many times were read so far. */
+  times: number
 }
 
 interface Found {
@@ -149,6 +153,7 @@ function timesOf(block: Block, property: string, context: Context): Time[] {
     const zone = found?.parameters['tzid']
     for (const value of found?.values ?? []) {
       const time = timeOf(Array.isArray(value) ? value[0] : value, typeof zone === 'string' ? zone : undefined, context)
+      if (++context.times > MOST_TIMES) throw new CalendarError('too_large')
       if (time) times.push(time)
       if (times.length >= MOST_EXCEPTIONS) return times
     }

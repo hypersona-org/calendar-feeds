@@ -258,6 +258,16 @@ describe('a file that cannot be trusted', () => {
     expect(one('UID:a', 'DTSTART:20270201T100000Z', `SUMMARY:a${'😀'.repeat(5_000)}`).summary.isWellFormed()).toBe(true)
   })
 
+  it('refuses a file that holds too much whole, because the part it would leave out would look deleted', () => {
+    expect(refused(calendar(...Array<string>(20_001).fill(event('DTSTART:20270201T100000Z'))))).toBe('too_large')
+    const series = Array.from({ length: 60 }, (_, i) => event(`UID:${i}`, 'DTSTART:20270201T100000Z', `RDATE:20270301T100000Z${',20270301T100000Z'.repeat(899)}`))
+    expect(refused(calendar(...series))).toBe('too_large')
+  })
+
+  it('refuses blocks inside blocks without end', () => {
+    expect(refused(calendar(...Array<string>(20).fill('BEGIN:VEVENT')))).toBe('not_a_calendar')
+  })
+
   it('reads hostile files of five megabytes in seconds', { timeout: 60_000 }, () => {
     const size = 5 * 1024 * 1024
     const fill = (part: string) => part.repeat(Math.floor(size / part.length))
@@ -270,6 +280,7 @@ describe('a file that cannot be trusted', () => {
       skipped: calendar(event('UID:a', 'DTSTART:20270201T100000Z', 'RRULE:FREQ=DAILY', `EXDATE:20270201T100000Z${fill(',20270201T100000Z')}`)),
       added: calendar(fill(`${event('UID:a', 'DTSTART:20270201T100000Z', `RDATE:20270301T100000Z${',20270301T100000Z'.repeat(999)}`)}\r\n`)),
       opened: calendar(fill('BEGIN:X\r\n')),
+      closed: calendar(Array.from({ length: 100_000 }, (_, i) => `BEGIN:X${i}`).join('\r\n'), fill('END:Q\r\n')),
       zones: calendar(...Array.from({ length: 60_000 }, (_, i) => event(`DTSTART;TZID=Zone ${i}:20270201T100000`))),
     }
     for (const [name, text] of Object.entries(files)) {

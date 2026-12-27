@@ -11,10 +11,12 @@ export interface Blocks {
   zones: string[]
 }
 
-export class CalendarError extends Error {
-  readonly code: 'not_a_calendar' | 'incomplete'
+export type CalendarProblem = 'not_a_calendar' | 'incomplete' | 'too_large'
 
-  constructor(code: 'not_a_calendar' | 'incomplete') {
+export class CalendarError extends Error {
+  readonly code: CalendarProblem
+
+  constructor(code: CalendarProblem) {
     super(code)
     this.name = 'CalendarError'
     this.code = code
@@ -26,6 +28,10 @@ const LONGEST_LINE = 100_000
 /** A property that repeats, such as a cancelled time, is read this many times for one event. */
 const MOST_REPEATS = 1_000
 const LONGEST_ZONE = 200
+/** Blocks inside each other. A calendar needs three: an alarm in an event in the calendar. */
+const DEEPEST = 10
+/** A file with more events is refused whole. Reading a part would make the rest look deleted. */
+const MOST_EVENTS = 20_000
 
 /**
  * Reads the file in one pass. A file that is no calendar is refused, and so is one that stops before its end: the
@@ -48,6 +54,7 @@ export function blocksOf(text: string): Blocks {
       started = true
     }
     if (property === 'BEGIN') {
+      if (open.length === DEEPEST) throw new CalendarError('not_a_calendar')
       open.push(inside)
       if (inside === 'VCALENDAR') ended = false
       if (inside === 'VEVENT') event = new Map()
@@ -61,6 +68,7 @@ export function blocksOf(text: string): Blocks {
       if (from >= 0) open.length = from
       if (inside === 'VCALENDAR') ended = true
       if (inside === 'VEVENT' && event) {
+        if (found.events.length === MOST_EVENTS) throw new CalendarError('too_large')
         found.events.push(event)
         event = undefined
       }
