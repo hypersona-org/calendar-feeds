@@ -227,14 +227,17 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     const looking = await open(answers)
     await paste(looking.page, LINK)
     await heading(looking.page, 'Every calendar you have').waitFor()
+    expect(await looking.page.getByRole('dialog').count()).toBe(0)
     const adding = await open({ ...answers, 'POST /look': { found: FOUND } })
     await paste(adding.page, LINK)
     await button(adding.page, 'Add to Personal').click()
     await heading(adding.page, 'Every calendar you have').waitFor()
+    expect(await adding.page.getByRole('dialog').count()).toBe(0)
     const removing = await open(answers, '/calendars/c1')
     await button(removing.page, 'Remove this calendar').click()
     await button(removing.page, 'Remove').last().click()
     await heading(removing.page, 'Every calendar you have').waitFor()
+    expect(await removing.page.getByRole('dialog').count()).toBe(0)
   })
 
   it('leads to the overview when a calendar is not there any more', async () => {
