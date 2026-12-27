@@ -121,6 +121,7 @@ export class World {
       signOut: (...given) => later(() => people.signOut(...given)),
       forget: since => later(() => {
         if (people.ended(since)) return false
+        calendars.end()
         this.inside.delete(identifier)
         return true
       }),

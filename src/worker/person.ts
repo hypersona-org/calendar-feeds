@@ -59,9 +59,9 @@ export class PersonObject extends DurableObject<Env> {
   }
 
   async #clear(): Promise<void> {
+    this.#open.calendars.end()
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
-    // An update that is under way finds its calendar gone, and stops.
     this.#open = this.#opened()
   }
 

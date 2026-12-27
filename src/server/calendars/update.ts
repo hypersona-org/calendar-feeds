@@ -7,12 +7,13 @@
 import { randomInt } from 'node:crypto'
 import { HOLIDAYS_LINK, type LinkProblem } from '../../shared/api.ts'
 import { belgianHolidays } from '../calendar/holidays.ts'
+import { keyOf, sharedNames } from '../calendar/names.ts'
 import { CalendarError, readCalendar, type CalendarEvent, type Reading } from '../calendar/read.ts'
 import { openLink, type Internet, type Version } from '../link/open.ts'
 import { OWN_DOMAINS } from '../link/source.ts'
 import { keptOf, PATIENCE, planUpdate, printOf } from '../update/plan.ts'
 import { DAY, upcomingOf } from './agenda.ts'
-import { failureOf, hash, isSame, noteOf, REMOVING, tokenOf, totalOf, withFailure, withSuccess, zoneOf, type Note } from './going.ts'
+import { failureOf, hash, historyOf, isSame, noteOf, REMOVING, tokenOf, totalOf, withFailure, withSuccess, zoneOf, type Note } from './going.ts'
 import { parallel } from './parallel.ts'
 import { dataOf, eventOf, type PersonaStorage, type SyncedCalendar } from './storage.ts'
 
@@ -53,8 +54,8 @@ interface Held { event: CalendarEvent, resource: string }
 
 export async function update({ resource, data }: SyncedCalendar, storage: PersonaStorage, { internet, now, stopped }: Surroundings): Promise<void> {
   const timeZone = zoneOf(data)
-  const failure = failureOf(data)
-  const noted = noteOf(data)
+  const failure = failureOf(data, now())
+  const noted = noteOf(data, now())
   // What was not all written has to be compared again, also when the website says that nothing changed.
   const note = typeof noted === 'object' && failure?.problem !== 'not_saved' && now() - noted.at < FRESH ? noted : undefined
   const read = await readLink(data.link, { internet, now: now(), timeZone, version: note?.doubtful === undefined ? note?.version : undefined })
@@ -64,19 +65,19 @@ export async function update({ resource, data }: SyncedCalendar, storage: Person
     return
   }
   if (read === 'unchanged' || isKnown(read.reading, note, now())) {
-    if (failure) await storage.changeCalendar(resource, latest => ({ updates: withSuccess(latest, now(), { added: 0, changed: 0, removed: 0, total: totalOf(latest) }) }))
+    if (failure) await storage.changeCalendar(resource, latest => ({ updates: withSuccess(latest, now(), { added: 0, changed: 0, removed: 0, total: totalOf(latest, now()) }) }))
     return
   }
 
-  const { reading, version } = read
-  const held = await heldBy(resource, reading, data.folder, storage)
+  const { version } = read
+  const { reading, held } = await compared(resource, read.reading, data.folder, storage)
   // The person or another app put this link in the place of another: this is the calendar now, so it is believed at once.
   const doubtful = noted === 'other' ? 0 : noted?.doubtful
   const plan = planUpdate([...held.values()].map(({ event }) => keptOf(event)), reading, new Date(now()), doubtful === undefined ? undefined : new Date(doubtful))
   const told = await write({ calendar: resource, folder: data.folder, held, plan, storage, stopped })
   if (stopped()) return
-  const next: Note = plan.doubtful ? { digest: digestOf(reading), at: now(), doubtful: doubtful || now() } : { digest: digestOf(reading), at: now(), version }
-  const isNews = failure !== undefined || !data.updates?.length || told.added + told.changed + told.removed > 0
+  const next: Note = plan.doubtful ? { digest: digestOf(read.reading), at: now(), doubtful: doubtful || now() } : { digest: digestOf(read.reading), at: now(), version }
+  const isNews = failure !== undefined || historyOf(data, now()).length === 0 || told.added + told.changed + told.removed > 0
   await storage.changeCalendar(resource, latest => latest.syncToken === REMOVING ? {} : ({
     syncToken: tokenOf(data.link, next),
     upcoming: upcomingOf([...held.values()], now(), timeZone).map(one => one.resource),
@@ -102,9 +103,17 @@ function digestOf({ events, unreadable }: Reading): string {
  * The events that a folder holds of a calendar, by their key. The events that name this calendar are its own. One that
  * names a calendar that was removed is taken over when this calendar tells about it too. Any other stays as the person
  * left it.
+ *
+ * As soon as two events share a UID, in the calendar or in the folder, the ones there are and the ones it tells about get
+ * their start in their name as well.
  */
-async function heldBy(calendar: string, reading: Reading, folder: string, storage: PersonaStorage): Promise<Map<string, Held>> {
-  const all = (await storage.events(folder)).map(({ resource, data }) => ({ resource, event: eventOf(data), of: data.calendar }))
+async function compared(calendar: string, read: Reading, folder: string, storage: PersonaStorage): Promise<{ reading: Reading, held: Map<string, Held> }> {
+  const inFolder = (await storage.events(folder)).map(({ resource, data }) => ({ resource, event: eventOf(data), of: data.calendar }))
+  const own = inFolder.filter(({ of }) => of === calendar).map(({ event }) => event)
+  const shared = new Set([...sharedNames(read.events), ...sharedNames(own)])
+  const named = (event: CalendarEvent) => ({ ...event, key: keyOf(event, shared) })
+  const all = inFolder.map(one => ({ ...one, event: named(one.event) }))
+  const reading = { ...read, events: [...new Map(read.events.map(named).map(event => [event.key, event])).values()] }
   const held = new Map<string, Held>()
   for (const { resource, event, of } of all) {
     if (of === calendar && !held.has(event.key)) held.set(event.key, { resource, event })
@@ -122,7 +131,7 @@ async function heldBy(calendar: string, reading: Reading, folder: string, storag
     await storage.takeEvent(resource, calendar)
     held.set(event.key, { resource, event })
   }
-  return held
+  return { reading, held }
 }
 
 /** Writes a plan, and changes `held` to what the folder holds after it. */

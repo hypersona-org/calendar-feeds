@@ -1,6 +1,6 @@
 /**
  * How a synced calendar is going, as its own document in the person's Hypersona says it. Any app can write there, so
- * whatever this app can't read counts as absent.
+ * whatever this app can't read counts as absent, and so does what says that it lies in the future.
  */
 import { createHash } from 'node:crypto'
 import type { LinkProblem, Update, UpdateProblem } from '../../shared/api.ts'
@@ -29,61 +29,61 @@ const WRONG_LINK = new Set<UpdateProblem>(['not_a_link', 'not_public', 'not_a_ca
 type Going = Pick<SyncedCalendarData, 'updates'>
 
 /** The latest updates that changed something, began to fail or worked again, the newest first. */
-export function historyOf({ updates = [] }: Going): Update[] {
-  return newestFirst(updates).map(({ at, added = 0, changed = 0, removed = 0, problem }) => ({
+export function historyOf({ updates = [] }: Going, now: number): Update[] {
+  return newestFirst(updates, now).map(({ at, added = 0, changed = 0, removed = 0, problem }) => ({
     at: new Date(at).toISOString(),
     ...(problem === undefined ? { added, changed, removed } : { problem: PROBLEMS[problem] }),
   }))
 }
 
 /** How many events the calendar had when it last worked. */
-export function totalOf({ updates = [] }: Going): number {
-  return newestFirst(updates).find(({ total }) => total !== undefined)?.total ?? 0
+export function totalOf({ updates = [] }: Going, now: number): number {
+  return newestFirst(updates, now).find(({ total }) => total !== undefined)?.total ?? 0
 }
 
 /** What fails since when, or undefined when the latest update worked. */
-export function failureOf(going: Going): { problem: UpdateProblem, since: number } | undefined {
-  const [latest] = historyOf(going)
+export function failureOf(going: Going, now: number): { problem: UpdateProblem, since: number } | undefined {
+  const [latest] = historyOf(going, now)
   return latest && 'problem' in latest ? { problem: latest.problem, since: Date.parse(latest.at) } : undefined
 }
 
 /** The updates with one more that worked. */
 export function withSuccess({ updates = [] }: Going, now: number, told: { added: number, changed: number, removed: number, total: number }): CalendarUpdate[] {
-  return newestFirst([{ at: new Date(now).toISOString(), ...told }, ...updates])
+  return newestFirst([{ at: new Date(now).toISOString(), ...told }, ...updates], now)
 }
 
 /** The updates with one more that failed. What already failed goes on failing since the same moment. */
 export function withFailure(going: Going, now: number, problem: UpdateProblem): CalendarUpdate[] {
-  const since = failureOf(going)?.since
-  return newestFirst([{ at: new Date(since ?? now).toISOString(), problem: PROBLEM_NAMES[problem] }, ...withoutFailure(going)])
+  const since = failureOf(going, now)?.since
+  return newestFirst([{ at: new Date(since ?? now).toISOString(), problem: PROBLEM_NAMES[problem] }, ...withoutFailure(going, now)], now)
 }
 
 /** The updates until the calendar began to fail. */
-export function withoutFailure(going: Going): CalendarUpdate[] {
-  const updates = newestFirst(going.updates ?? [])
-  return failureOf(going) ? updates.slice(1) : updates
+export function withoutFailure(going: Going, now: number): CalendarUpdate[] {
+  const updates = newestFirst(going.updates ?? [], now)
+  return failureOf(going, now) ? updates.slice(1) : updates
 }
 
 export function isSame(one: UpdateProblem, other: UpdateProblem): boolean {
   return PROBLEM_NAMES[one] === PROBLEM_NAMES[other]
 }
 
-function newestFirst(updates: CalendarUpdate[]): CalendarUpdate[] {
-  return updates.filter(({ at }) => !Number.isNaN(Date.parse(at))).toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, HISTORY)
+function newestFirst(updates: CalendarUpdate[], now: number): CalendarUpdate[] {
+  return updates.filter(({ at }) => Date.parse(at) <= now).toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, HISTORY)
 }
 
 // When to try again, and when to stop
 
 /** Whether the person has to replace the link: it was wrong for a day, or nothing came from it for two weeks. */
 export function needsLink(going: Going, now: number): boolean {
-  const failure = failureOf(going)
+  const failure = failureOf(going, now)
   if (failure === undefined || failure.problem === 'not_saved') return false
   return now - failure.since >= (WRONG_LINK.has(failure.problem) ? DAY : PATIENCE)
 }
 
 /** Whether nothing came from the link for so long that it is no longer tried. */
 export function isGivenUp(going: Going, now: number): boolean {
-  const failure = failureOf(going)
+  const failure = failureOf(going, now)
   return failure !== undefined && failure.problem !== 'not_saved' && now - failure.since >= PATIENCE
 }
 
@@ -92,7 +92,7 @@ export function isGivenUp(going: Going, now: number): boolean {
  * hour, two hours more, four, up to a day.
  */
 export function isTime(going: Going, before: number | undefined, now: number): boolean {
-  const failure = failureOf(going)
+  const failure = failureOf(going, now)
   if (failure === undefined || before === undefined) return true
   return !isGivenUp(going, now) && triesIn(now - failure.since) > triesIn(before - failure.since)
 }
@@ -129,13 +129,13 @@ export function tokenOf(link: string, { digest, at, doubtful, version }: Note): 
 }
 
 /** The note about a link, `other` when it was about another link, or undefined when there is none. */
-export function noteOf({ link, syncToken }: Pick<SyncedCalendarData, 'link' | 'syncToken'>): Note | 'other' | undefined {
+export function noteOf({ link, syncToken }: Pick<SyncedCalendarData, 'link' | 'syncToken'>, now: number): Note | 'other' | undefined {
   const [about, digest, at, doubtful, host, tag] = parsed(syncToken)
-  if (typeof about !== 'string' || typeof digest !== 'string' || typeof at !== 'number') return undefined
+  if (typeof about !== 'string' || typeof digest !== 'string' || typeof at !== 'number' || at > now) return undefined
   if (about !== hash(link)) return 'other'
   return {
     digest, at,
-    ...(typeof doubtful === 'number' ? { doubtful } : {}),
+    ...(typeof doubtful === 'number' && doubtful <= now ? { doubtful } : {}),
     ...(typeof host === 'string' && typeof tag === 'string' && /^[\x20-\x7e]{1,200}$/u.test(tag) ? { version: { host, tag } } : {}),
   }
 }

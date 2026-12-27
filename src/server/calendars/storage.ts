@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { createClient, LwsError, type Client, type Collection, type Entity } from '@hypersona-org/sdk'
 import type { TokenSource } from '@hypersona-org/sdk/oauth'
 import type { Folder } from '../../shared/api.ts'
+import { keyOf } from '../calendar/names.ts'
 import type { CalendarEvent } from '../calendar/read.ts'
 import { EVENT, SYNCED_CALENDAR, type EventData, type SyncedCalendarData } from './kinds.ts'
 
@@ -214,15 +215,14 @@ export function dataOf(event: CalendarEvent, calendar: string): EventData {
   return { ...data, ...(occurrence === undefined ? {} : { originalStart: occurrence }), calendar }
 }
 
-/** The event a document holds, as the calendar told it. Its key is the one the calendar's reader gives, where it can be known. */
+/** The event a document holds, as the calendar told it. */
 export function eventOf({ calendar, attendee, organizer, originalStart, exceptions, allDay, timeZone = 'UTC', ...data }: EventData): CalendarEvent {
-  const at = (moment: string) => new Date(moment).toISOString()
-  const name = data.uid ?? `${data.summary.slice(0, 200)} ${at(originalStart ?? data.start)}`
+  const occurrence = originalStart === undefined ? {} : { occurrence: originalStart }
   return {
     ...data,
-    key: originalStart === undefined ? name : `${name} ${at(originalStart)}`,
+    key: keyOf({ ...data, ...occurrence }),
     timeZone,
-    ...(originalStart === undefined ? {} : { occurrence: originalStart }),
+    ...occurrence,
     ...(allDay ? { allDay: true } : {}),
     // A document keeps them in no particular order.
     ...(exceptions?.length ? { exceptions: exceptions.toSorted((a, b) => Date.parse(a) - Date.parse(b)) } : {}),

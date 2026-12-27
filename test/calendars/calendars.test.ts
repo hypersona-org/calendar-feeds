@@ -298,6 +298,82 @@ describe('while the person is away', () => {
     expect(await page.details(id)).toMatchObject({ events: 10 })
   })
 
+  it('adds events that share a UID once, also when there are more or fewer of them later', async () => {
+    const same = (...days: number[]) => file(...days.map(day => `1 2027-02-${10 + day}T19:00 LOCATION:Field-${day}`))
+    const starts = () => world.hypersona.storages.all(family).map(({ start }) => new Date(start).getUTCDate() - 10).sort((a, b) => a - b)
+    world.web.set(LINK, same(1))
+    await page.add(LINK)
+    for (const days of [[1, 2], [3, 2, 1], [1, 2, 3, 4, 5], [5, 2], [2], [4, 2]]) {
+      world.web.set(LINK, same(...days))
+      await world.pass(1.2 * HOUR)
+      expect(starts()).toEqual(days.toSorted((a, b) => a - b))
+      writes()
+      // Another link to the same calendar is read as if nothing was known.
+      await page.ask('PUT', `/calendars/${(await page.home()).calendars[0]!.id}/link`, { link: LINK })
+      expect(writes().filter(write => write.startsWith('POST'))).toEqual([])
+      expect(starts()).toHaveLength(days.length)
+    }
+  })
+
+  it('updates a calendar that other apps put many before', async () => {
+    const { storages } = world.hypersona
+    const id = await page.add(LINK)
+    const mine = storages.calendars(family)[0]!['@id']
+    const item = storages.items.get(mine)!
+    storages.items.delete(mine)
+    const others = Array.from({ length: 25 }, (_, index) => new URL(`other${index}`, mine).href)
+    for (const other of others) {
+      storages.items.set(other, { ...item })
+      storages.change(other, { paused: true })
+    }
+    storages.items.set(mine, item)
+    world.web.set(LINK, file(...NEXT, 'party 2027-01-20T20:00'))
+    await world.pass(1.2 * HOUR)
+    expect(names()).toContain('party')
+
+    // Also when all of them are followed: then each gets its turn.
+    for (const other of others) storages.change(other, { paused: false, link: 'https://none.example.org/a.ics' })
+    world.web.set(LINK, file(...NEXT, 'fair 2027-01-21T20:00'))
+    await world.pass(2 * DAY)
+    expect(names()).toContain('fair')
+
+    storages.before = ({ method }) => method === 'DELETE' ? new Response(null, { status: 500 }) : undefined
+    await page.ask('DELETE', `/calendars/${id}?events=delete`)
+    storages.before = undefined
+    await world.pass(HOUR)
+    expect(names()).toEqual([])
+  })
+
+  it('does not believe a moment in the future', async () => {
+    const { storages } = world.hypersona
+    const id = await page.add(LINK)
+    const [mine] = storages.calendars(family)
+    const at = '2099-01-01T00:00:00Z'
+    for (const [index, updates] of [[{ at, problem: 'Gone' }], [{ at, added: 1, total: 9 }]].entries()) {
+      storages.change(mine!['@id'], { updates: updates as never })
+      world.web.set(LINK, file(...NEXT, `party${index} 2027-03-20T20:00`))
+      await world.pass(1.2 * HOUR)
+      expect(names()).toContain(`party${index}`)
+      expect((await page.details(id)).updates.map(update => update.at.slice(0, 4))).toEqual(['2027'])
+    }
+    // A failure after it is seen.
+    storages.change(mine!['@id'], { updates: [{ at, added: 1, total: 9 }] })
+    world.web.set(LINK, 410)
+    await world.pass(2 * DAY)
+    expect((await page.home()).calendars[0]).toMatchObject({ state: 'needs_link' })
+  })
+
+  it('reads a calendar again when the note about it lies in the future', async () => {
+    const { storages } = world.hypersona
+    await page.add(LINK)
+    const [mine] = storages.calendars(family)
+    const note = JSON.parse(mine!.syncToken!) as unknown[]
+    storages.change(mine!['@id'], { syncToken: JSON.stringify([note[0], note[1], Date.parse('2099-01-01'), null, 'club.example.org', '*']) })
+    world.web.set(LINK, ({ headers }) => new Headers(headers).has('If-None-Match') ? new Response(null, { status: 304 }) : new Response(file(...NEXT, 'party 2027-01-20T20:00')))
+    await world.pass(1.2 * HOUR)
+    expect(names()).toContain('party')
+  })
+
   it('waits when Hypersona has no time', async () => {
     let busy = 4
     world.hypersona.storages.before = ({ method, headers }) => method === 'POST' && headers.has('Idempotency-Key') && busy-- > 0 ? new Response(null, { status: 429, headers: { 'Retry-After': '1' } }) : undefined
@@ -358,9 +434,12 @@ describe('what the person changes', () => {
     const update = page.ask('POST', `/calendars/${id}/update`)
     await vi.waitFor(() => expect(names().length).toBeGreaterThan(5))
     expect((await page.ask('DELETE', `/calendars/${id}?events=${events}`)).status).toBe(204)
+    const then = names().length
     await update
     expect(storages.calendars(family)).toEqual([])
-    expect(names().length).toBeLessThan(50)
+    // Six events are written at a time, and those were on their way.
+    expect(then).toBeLessThan(100)
+    expect(names().length).toBeLessThanOrEqual(then + 6)
     if (events === 'delete') expect(names()).toEqual([])
   })
 
@@ -766,6 +845,31 @@ describe('the person’s permission', () => {
     await page.add(LINK, { persona: work!.id })
     expect(names()).toEqual([])
     expect(world.hypersona.storages.all(world.hypersona.storage(NOOR_AT_WORK))).toHaveLength(3)
+  })
+
+  it('stops an update that is under way when everything is removed, and opens no other link', async () => {
+    const { storages } = world.hypersona
+    const other = 'https://school.example.org/agenda.ics'
+    world.web.set(other, file(...NEXT))
+    await page.add(LINK)
+    await page.add(other, { folder: { name: 'School' } })
+    const answer = storages.answer.bind(storages)
+    storages.answer = async (...given) => {
+      await new Promise(resolve => setTimeout(resolve, 5))
+      return answer(...given)
+    }
+    const more = Array.from({ length: 100 }, (_, index) => `e${index} 2027-03-01T10:00`)
+    for (const link of [LINK, other]) world.web.set(link, file(...NEXT, ...more))
+    world.opened.length = 0
+    const round = world.pass(1.2 * HOUR)
+    await vi.waitFor(() => expect(names().length).toBeGreaterThan(10))
+    expect((await page.ask('DELETE', '/me')).status).toBe(204)
+    const then = names().length
+    await round
+    expect(then).toBeLessThan(100)
+    expect(names().length).toBeLessThanOrEqual(then + 6)
+    expect(world.opened).toHaveLength(1)
+    expect(storages.calendars(family)).toHaveLength(2)
   })
 
   it('stops for good when everything is removed', async () => {

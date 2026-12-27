@@ -13,12 +13,13 @@ import { file } from '../world.ts'
 const ADDRESS = 'https://feeds.test'
 const NOOR = { person: 'noor', persona: 'family', name: 'Family' }
 const KIM = { person: 'kim', persona: 'club', name: 'Club' }
+const LEE = { person: 'lee', persona: 'team', name: 'Team' }
 const SAM = { person: 'sam', persona: 'home', name: 'Home' }
 
 const LINK = 'https://club.example.org/agenda.ics?key=secret'
 // This runtime has the real clock.
 const YEAR = new Date().getFullYear() + 1
-const calendar = file(`match ${YEAR}-06-12T19:00`, `dinner ${YEAR}-06-15T18:30`)
+let calendar = file(`match ${YEAR}-06-12T19:00`, `dinner ${YEAR}-06-15T18:30`)
 
 let worker: Miniflare
 let hypersona: FakeHypersona
@@ -123,6 +124,30 @@ it('keeps the calendars of a person up to date by itself', async () => {
   expect((await kim.go(`/api/calendars/${id}?events=delete`, { method: 'DELETE' })).status).toBe(204)
   expect(storages.calendars(storage)).toEqual([])
   expect((await home(kim)).calendars).toEqual([])
+}, 30_000)
+
+it('stops an update that is under way when a person has everything removed', async () => {
+  // Someone at another address: this one signed in too often by now.
+  const lee = new Browser(ADDRESS, (request) => {
+    request.headers.set('CF-Connecting-IP', '198.51.100.3')
+    return ask(request)
+  })
+  hypersona.visitor = LEE
+  await lee.connect(hypersona)
+  const { personas: [persona] } = await home(lee)
+  const before = calendar
+  calendar = file(...Array.from({ length: 500 }, (_, index) => `e${index} ${YEAR}-03-01T10:00`))
+  const events = () => hypersona.storages.all(hypersona.storage(LEE)).length
+  const adding = lee.go('/api/calendars', { method: 'POST', body: JSON.stringify({ link: LINK, name: 'Club', persona: persona!.id, folder: { name: 'Club' }, colour: 'blue', timeZone: 'Europe/Brussels' }) })
+  await vi.waitFor(() => expect(events()).toBeGreaterThan(10), 10_000)
+  expect((await lee.go('/api/me', { method: 'DELETE' })).status).toBe(204)
+  const then = events()
+  expect(then).toBeLessThan(500)
+  await adding
+  await new Promise(resolve => setTimeout(resolve, 1_000))
+  // Six events are written at a time, and those were on their way.
+  expect(events()).toBeLessThanOrEqual(then + 6)
+  calendar = before
 }, 30_000)
 
 it('never follows Hypersona to another address with what it sends', async () => {

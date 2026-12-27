@@ -24,7 +24,7 @@ Each person has a database of their own, a Cloudflare Durable Object in the EU. 
 - how the last update of each persona went: when, how often it failed since, and when the next one is;
 - when they last signed out, and when they opened a link in the last hour, without which link.
 
-Nothing about a calendar or an event is in it, and no token is kept anywhere. The calendars, with their links, the choices about them and how each of them is going, are in the person's Hypersona, and so are the events. What the page shows is read from there and forgotten again when the app goes to sleep. `DELETE /api/me` removes the whole database. What is in Hypersona stays there.
+Nothing about a calendar or an event is in it, and no token is kept anywhere. The calendars, with their links, the choices about them and how each of them is going, are in the person's Hypersona, and so are the events. What the page shows is read from there and forgotten again when the app goes to sleep. `DELETE /api/me` ends an update that is under way and removes the whole database. What is in Hypersona stays there.
 
 ### What is kept in Hypersona
 
@@ -36,7 +36,7 @@ Each calendar is a document of the kind `SyncedCalendar`, which other apps can r
 | `upcoming` | The events that happen in the coming five weeks and the first one after that, a hundred at most. With it the page finds what comes next without reading every event. |
 | `syncToken` | What the app noted when it last read the calendar: a hash of the link and of what the calendar said, when that was, and what the website calls that version. It counts only for the same link and for a week. |
 
-`src/server/calendars/going.ts` reads and writes these. Whatever it can't make sense of counts as absent.
+`src/server/calendars/going.ts` reads and writes these. Whatever it can't make sense of counts as absent, and so does a moment in the future.
 
 ### How a calendar stays up to date
 
@@ -44,10 +44,10 @@ Each calendar is a document of the kind `SyncedCalendar`, which other apps can r
 
 1. It reads the persona's synced calendars in Hypersona, so a change made there counts: another name, a pause, or that one was deleted.
 2. It opens the link of each, and asks only for what is new when the website can tell. When the calendar says the same as the last time, that is all, and nothing is written.
-3. Otherwise it reads the events in the calendar's folder, compares and writes what changed. An update that is broken off is simply done again, and no event is added twice.
+3. Otherwise it reads the events in the calendar's folder, compares and writes what changed. An update that is broken off is simply done again, and no event is added twice. Where several events share a `UID`, each of them is known by its start as well.
 4. It writes how it went in the synced calendar.
 
-- Calendars are updated every hour, give or take five minutes. **Update now** works once a minute, and a person opens at most 60 links an hour and follows at most 20 calendars.
+- Calendars are updated every hour, give or take five minutes. **Update now** works once a minute, and a person opens at most 60 links an hour and follows at most 20 calendars. When other apps added more to a persona, each round updates 20 of them, not always the same.
 - What fails is tried again after one hour, two hours, four, up to a day, whether it is one website or Hypersona. The page asks for a new link when the link itself was wrong for a day, or when nothing came for two weeks. After two weeks it is no longer tried.
 - Of each calendar the first 2,000 events count, from one year back.
 - The website has the last word on its events: a change someone makes to one in Hypersona, or an event they delete, comes back with the calendar's next change. An event that the person or another app took out of its synced calendar is left alone, and so are the people who were added to one.

@@ -59,6 +59,8 @@ export class Calendars {
   readonly #running = new Map<string, Promise<void>>()
   /** Calendars whose update has to make way for what the person wants now. */
   readonly #stopped = new Set<string>()
+  /** Whether the person had everything removed. */
+  #ended = false
   /** The adding of calendars, one after the other: each counts the ones before it. */
   #adding: Promise<unknown> = Promise.resolve()
   readonly #storages = new Map<string, PersonaStorage>()
@@ -69,6 +71,11 @@ export class Calendars {
 
   constructor(surroundings: Surroundings) {
     this.#with = surroundings
+  }
+
+  /** Has everything that is under way end, for good: the person had everything removed here. */
+  end(): void {
+    this.#ended = true
   }
 
   /** What the page shows first. */
@@ -92,7 +99,8 @@ export class Calendars {
   async details(since: number, id: string): Promise<CalendarDetails | 'not_found' | undefined> {
     return this.#at(since, id, async (place, calendar) => {
       const shown = await this.#shown(place, calendar, await place.storage.folders())
-      return { ...shown, events: totalOf(calendar.data), updates: historyOf(calendar.data) }
+      const now = this.#with.now()
+      return { ...shown, events: totalOf(calendar.data, now), updates: historyOf(calendar.data, now) }
     })
   }
 
@@ -132,6 +140,7 @@ export class Calendars {
     const counts = await Promise.all(people.allowed().map(({ id, storage }) => this.#reach(id, async () => (await this.#all(this.#storage(storage))).length)))
     const count = counts.reduce<number>((sum, one) => sum + (one === 'not_found' ? 0 : one), 0)
     if (count >= MOST_CALENDARS || !people.mayOpen(now(), MOST_OPENED)) return { refused: 'too_many' }
+    if (this.#ended) return 'not_found'
     return this.#reach(persona.id, async () => {
       const storage = this.#storage(persona.storage)
       if ('id' in folder && !(await storage.folders()).some(({ id }) => id === folder.id)) return 'not_found'
@@ -179,7 +188,7 @@ export class Calendars {
       if ('problem' in look) return look
       this.#halt(id)
       // The events of the new link are believed at once, because the notes about the old one say that it is another.
-      const changed = await place.storage.changeCalendar(place.resource, latest => ({ link: cleaned(link) as string, updates: withoutFailure(latest) }))
+      const changed = await place.storage.changeCalendar(place.resource, latest => ({ link: cleaned(link) as string, updates: withoutFailure(latest, now()) }))
       if (!changed) return 'not_found'
       if (!changed.data.paused) await this.#instead(place)
       return {}
@@ -209,7 +218,7 @@ export class Calendars {
     const until = now() + LONGEST_ROUND
     people.forgetOpened(now())
     for (const persona of people.due(now())) {
-      if (now() > until) break
+      if (this.#ended || now() > until) break
       // Should this be broken off, the work goes on from here.
       people.postpone(persona.id, now() + 15 * MINUTE)
       this.plan()
@@ -220,6 +229,7 @@ export class Calendars {
 
   /** Has `work` called when there is something to do. */
   plan(): void {
+    if (this.#ended) return
     const soonest = this.#with.people.soonest()
     if (soonest !== undefined) this.#with.wake(soonest)
   }
@@ -252,14 +262,18 @@ export class Calendars {
     const began = now()
     try {
       const calendars = await this.#storage(persona.storage).calendars()
-      const active = calendars.slice(0, MOST_CALENDARS).filter(({ data }) => data.syncToken === REMOVING || (!data.paused && !isGivenUp(data, began)))
-      // A round that is broken off again and again still reaches every calendar.
+      const removing = calendars.filter(({ data }) => data.syncToken === REMOVING)
+      const active = calendars.filter(({ data }) => data.syncToken !== REMOVING && !data.paused && !isGivenUp(data, began))
+      // Another app can have added more calendars than are updated in one round, and a round can be broken off again and
+      // again. As each round begins somewhere else, every calendar still gets its turn.
       const first = active.length > 0 ? randomInt(active.length) : 0
-      for (const { resource, data } of [...active.slice(first), ...active.slice(0, first)]) {
+      const turns = [...active.slice(first), ...active.slice(0, first)].slice(0, MOST_CALENDARS)
+      for (const { resource, data } of [...removing, ...turns]) {
+        if (this.#ended) return
         if (now() > until) return people.postpone(persona.id, now() + MINUTE)
         if (data.syncToken === REMOVING || isTime(data, persona.updated, began)) await this.#update(this.#place(persona, resource))
       }
-      people.worked(persona.id, began, active.length > 0 ? soon(now()) : now() + DAY)
+      people.worked(persona.id, began, removing.length + active.length > 0 ? soon(now()) : now() + DAY)
     }
     catch (error) {
       if (refused(error)) return people.lost(persona.id, now())
@@ -291,6 +305,7 @@ export class Calendars {
   }
 
   #update(place: Place): Promise<void> {
+    if (this.#ended) return Promise.resolve()
     const { id } = place
     const running = this.#running.get(id)
     if (running) return running
@@ -311,17 +326,17 @@ export class Calendars {
       if (!calendar) return
       if (calendar.data.syncToken === REMOVING) return await this.#clear(calendar, storage)
       if (calendar.data.paused) return
-      await update(calendar, storage, { internet, now, stopped: () => this.#stopped.has(id) })
+      await update(calendar, storage, { internet, now, stopped: () => this.#ended || this.#stopped.has(id) })
       this.#tried.set(id, { at: now(), worked: true })
     }
     catch (error) {
       this.#tried.set(id, { at: now(), worked: false })
       if (refused(error)) return people.lost(persona.id, now())
       if (!(error instanceof FolderGone)) log('update.failed', error)
-      if (!calendar || calendar.data.syncToken === REMOVING) return
+      if (this.#ended || !calendar || calendar.data.syncToken === REMOVING) return
       // Whoever deletes the folder wants no new events in it.
       const change = error instanceof FolderGone ? { paused: true } : (latest: SyncedCalendarData) => ({ updates: withFailure(latest, now(), 'not_saved') })
-      if (typeof change === 'function' && failureOf(calendar.data)?.problem === 'not_saved') return
+      if (typeof change === 'function' && failureOf(calendar.data, now())?.problem === 'not_saved') return
       await storage.changeCalendar(resource, change).catch((problem: unknown) => log('update.failed', problem))
     }
   }
@@ -329,8 +344,10 @@ export class Calendars {
   /** Removes a calendar with its events. It may be broken off and goes on later. */
   async #clear({ resource, data }: SyncedCalendar, storage: PersonaStorage): Promise<void> {
     const events = await storage.events(data.folder).catch(emptyWhenGone)
-    await parallel(events.filter(({ data }) => data.calendar === resource), event => storage.removeEvent(event.resource, resource))
-    await storage.removeCalendar(resource)
+    await parallel(events.filter(({ data }) => data.calendar === resource), async (event) => {
+      if (!this.#ended) await storage.removeEvent(event.resource, resource)
+    })
+    if (!this.#ended) await storage.removeCalendar(resource)
   }
 
   /** The calendar as the page shows it, with what its events in Hypersona say. */
@@ -341,7 +358,7 @@ export class Calendars {
     const { name, folder, color, paused } = data
     const state = paused ? 'paused' : needsLink(data, now()) ? 'needs_link' : 'following'
     const tried = this.#tried.get(id)
-    const updated = upToDate(data, [persona.updated, tried?.worked ? tried.at : undefined])
+    const updated = upToDate(data, now(), [persona.updated, tried?.worked ? tried.at : undefined])
     return {
       id, name, persona: persona.id, state,
       folder: folders.find(one => one.id === folder)?.name ?? name,
@@ -466,8 +483,8 @@ function originOf({ link, name }: SyncedCalendarData, address: string): Pick<Cal
 }
 
 /** When the events were last known to be up to date, or began to fall behind. */
-function upToDate(data: SyncedCalendarData, rounds: (number | undefined)[]): number | undefined {
-  const [latest] = historyOf(data)
+function upToDate(data: SyncedCalendarData, now: number, rounds: (number | undefined)[]): number | undefined {
+  const [latest] = historyOf(data, now)
   if (latest === undefined) return undefined
   const at = Date.parse(latest.at)
   return data.paused || 'problem' in latest ? at : Math.max(at, ...rounds.map(round => round ?? 0))
