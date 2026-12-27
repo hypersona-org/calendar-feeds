@@ -1,5 +1,5 @@
 /** The places people keep their calendars, and what to say when a link from there does not work. */
-import type { LinkProblem, Source, Update } from '../../../shared/api.ts'
+import type { LinkProblem, Source, Update, UpdateProblem } from '../../../shared/api.ts'
 
 export const SOURCES: Source[] = ['google', 'outlook', 'apple', 'web']
 
@@ -46,9 +46,10 @@ export const PROBLEMS: Record<LinkProblem, readonly [string, string]> = {
 /** When the mistake is this service's own, and says nothing about the link. */
 export const OURS = ['Something went wrong on our side', 'It is not your link. Try again in a moment.'] as const
 
-const SHORT_PROBLEMS: Record<LinkProblem, string> = {
+const SHORT_PROBLEMS: Record<UpdateProblem, string> = {
   not_a_link: 'Link not right', not_public: 'Link not right', not_a_calendar: 'No calendar found', gone: 'Link not found', not_shared: 'No longer shared',
   busy: 'Website was busy', unreachable: 'Website not reached', too_slow: 'Website too slow', too_large: 'Calendar too large',
+  not_saved: 'Not saved yet',
 }
 
 /** "2 added, 1 changed", "Nothing new" or what went wrong. */

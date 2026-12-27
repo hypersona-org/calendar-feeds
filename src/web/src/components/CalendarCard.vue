@@ -5,21 +5,20 @@ import type { Calendar } from '../../../shared/api.ts'
 import { busyDays, lastUpdatedWords, updatedWords, whenWords } from '../lib/days.ts'
 import SourceMark from './SourceMark.vue'
 
-const props = defineProps<{ calendar: Calendar, persona: string, now: Date, added?: boolean }>()
+const props = defineProps<{ calendar: Calendar, now: Date, added?: boolean }>()
 const emit = defineEmits<{ open: [], resume: [] }>()
 
-const quiet = computed(() => props.calendar.state === 'paused' || props.calendar.state === 'waiting')
 const busy = computed(() => busyDays(props.calendar.coming, props.now))
 const status = computed(() => {
   if (props.added) return 'Added just now'
   if (props.calendar.state === 'paused') return 'Paused'
   if (props.calendar.state === 'needs_link') return lastUpdatedWords(props.calendar.updated)
-  return props.calendar.state === 'waiting' ? `Waiting for ${props.persona}` : updatedWords(props.calendar.updated, props.now)
+  return updatedWords(props.calendar.updated, props.now)
 })
 </script>
 
 <template>
-  <article class="tinted relative flex flex-col rounded-[26px] p-[18px] sm:min-h-[206px] sm:p-5" :class="[quiet ? 'grey' : calendar.colour, added ? 'shadow-[0_0_0_4px_#fff,0_0_0_7px_var(--c)]' : '']">
+  <article class="tinted relative flex flex-col rounded-[26px] p-[18px] sm:min-h-[206px] sm:p-5" :class="[calendar.state === 'paused' ? 'grey' : calendar.colour, added ? 'shadow-[0_0_0_4px_#fff,0_0_0_7px_var(--c)]' : '']">
     <div class="grid grid-cols-[34px_minmax(0,1fr)_auto] items-center gap-x-3">
       <SourceMark :source="calendar.source" />
       <div class="min-w-0 sm:col-span-3 sm:row-start-2 sm:mt-3.5">
@@ -38,11 +37,11 @@ const status = computed(() => {
     <div v-if="calendar.state === 'paused'" class="mt-auto pt-[18px] max-sm:hidden">
       <button type="button" class="btn btn-quiet relative z-1 h-10" @click="emit('resume')">Resume</button>
     </div>
-    <template v-else-if="!quiet">
+    <template v-else>
       <div class="mt-auto hidden items-end gap-3.5 pt-[18px] sm:flex">
         <div class="min-w-0 flex-1">
           <template v-if="calendar.next"><div class="text-sm opacity-85">{{ whenWords(calendar.next, now) }}</div><b class="block truncate font-bold">{{ calendar.next.title }}</b></template>
-          <div v-else class="text-sm">Nothing planned</div>
+          <div v-else class="text-sm">{{ calendar.unread ? 'We can’t show the events right now' : 'Nothing planned' }}</div>
         </div>
         <div class="grid grid-cols-[repeat(7,8px)] gap-[5px]" aria-hidden="true">
           <span v-for="(is, day) in busy" :key="day" class="size-2 rounded-[3px]" :class="is ? 'bg-(--c)' : 'bg-(--d) opacity-16'" />
@@ -51,6 +50,7 @@ const status = computed(() => {
       <div v-if="calendar.next" class="mt-[13px] flex justify-between gap-2.5 rounded-[14px] bg-white/60 px-[13px] py-[9px] text-sm sm:hidden">
         <b class="truncate font-[650]">{{ calendar.next.title }}</b><span class="flex-none">{{ whenWords(calendar.next, now) }}</span>
       </div>
+      <div v-else-if="calendar.unread" class="mt-[13px] rounded-[14px] bg-white/60 px-[13px] py-[9px] text-sm sm:hidden">We can’t show the events right now</div>
     </template>
   </article>
 </template>
