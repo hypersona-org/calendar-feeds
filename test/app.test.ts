@@ -336,4 +336,11 @@ describe('when something else goes wrong', () => {
     expect(answer.headers.get('Location')).toBe('/?connect=failed')
     expect(lines).toMatchObject([['connect.not_started', { code: 'discovery_failed' }]])
   })
+
+  it('comes back as not open when Hypersona does not know the kinds of data it asks for', async () => {
+    const early = createApp({ settings, page: () => Promise.reject(new Error()), person: () => world.of('nobody').person, fetch: (input, init) => init?.method === 'POST' ? Promise.resolve(Response.json({ error: 'invalid_authorization_details' }, { status: 400 })) : hypersona.fetch(input, init), mayTry: () => Promise.resolve(true), from: () => '192.0.2.1', log: (...line) => void lines.push(line), now: () => world.now })
+    const answer = await early.request('/auth/sign-in')
+    expect(answer.headers.get('Location')).toBe('/?connect=not_open')
+    expect(lines).toMatchObject([['connect.not_started', { code: 'invalid_authorization_details' }]])
+  })
 })

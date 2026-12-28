@@ -51,6 +51,13 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     expect(await notice.count()).toBe(0)
   })
 
+  it('says that it is not open yet', async () => {
+    const shown = await open({ 'GET /home': 401 }, '/?connect=not_open')
+    await shown.page.getByText('Calendar Feeds isn’t open yet').waitFor()
+    await isSound(shown)
+    expect(new URL(shown.page.url()).search).toBe('')
+  })
+
   it('starts with a link, or with the Belgian public holidays', async () => {
     const shown = await open({ 'GET /home': EMPTY, 'POST /look': { problem: 'busy' } })
     await heading(shown.page, 'Which calendar comes first?').waitFor()

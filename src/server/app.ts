@@ -3,7 +3,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { createMiddleware } from 'hono/factory'
 import { secureHeaders } from 'hono/secure-headers'
-import type { StartOptions } from '@hypersona-org/sdk/oauth'
+import { OAuthError, type StartOptions } from '@hypersona-org/sdk/oauth'
 import { CALLBACK, CLIENT_DOCUMENT, clientDocument } from './auth/client.ts'
 import { Cookies, PENDING, SESSION, type Session } from './auth/cookies.ts'
 import { Hypersona } from './auth/hypersona.ts'
@@ -77,7 +77,9 @@ export function createApp({ settings, page, person, mayTry, from, fetch, log, no
     }
     catch (error) {
       log('connect.not_started', error)
-      return c.redirect('/?connect=failed')
+      // Hypersona doesn't know the kind of data that this app asks for, or not yet. Trying again doesn't help then.
+      const refused = error instanceof OAuthError && error.code === 'invalid_authorization_details'
+      return c.redirect(refused ? '/?connect=not_open' : '/?connect=failed')
     }
   }
 
