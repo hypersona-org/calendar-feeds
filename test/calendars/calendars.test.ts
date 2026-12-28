@@ -118,6 +118,39 @@ describe('following a calendar', () => {
     expect((await page.home()).calendars[0]).not.toHaveProperty('busy')
   })
 
+  it('looks after a new calendar soon, also when a round of updates ends meanwhile', async () => {
+    await page.add(LINK)
+    world.now = new Date(world.now.getTime() + 2 * HOUR)
+    const answers = new Map<string, () => void>()
+    const slowly = (link: string) => (() => new Promise(resolve => answers.set(link, () => resolve(new Response(file(...NEXT)))))) as never
+    const other = 'https://other.example.org/a.ics'
+    world.web.set(LINK, slowly(LINK))
+    world.web.set(other, slowly(other))
+    world.impatient = true
+    const inside = world.inside.get(`${settings.hypersona}/cid/o/noor`)!
+    const round = inside.calendars.work()
+    await vi.waitFor(() => expect(answers.has(LINK)).toBe(true))
+    const id = await page.add(other)
+    await vi.waitFor(() => expect(answers.has(other)).toBe(true))
+    answers.get(LINK)!()
+    await round
+    expect(inside.wakes).toBe(world.now.getTime() + 2 * 60_000)
+    answers.get(other)!()
+    await vi.waitFor(async () => expect(await page.details(id)).toMatchObject({ events: 3 }))
+  })
+
+  it('notes when to look after a calendar before it is written', async () => {
+    const inside = world.inside.get(`${settings.hypersona}/cid/o/noor`)!
+    const noted: number[] = []
+    world.hypersona.storages.before = ({ method }) => {
+      if (method === 'POST') noted.push(inside.wakes!)
+      return undefined
+    }
+    await page.add(LINK)
+    // The last writes are its events, and the one before them is the calendar.
+    expect(noted.at(-4)).toBeLessThanOrEqual(world.now.getTime() + 1.1 * HOUR)
+  })
+
   it('finds the folder of the synced calendars once, and another when the person deleted it', async () => {
     const { storages } = world.hypersona
     await page.add(LINK)

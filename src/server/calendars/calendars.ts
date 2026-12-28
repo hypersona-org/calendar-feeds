@@ -153,6 +153,9 @@ export class Calendars {
       const storage = this.#storage(persona.storage)
       if ('id' in folder && !await storage.offers(folder.id)) return 'not_found'
       const [into] = await Promise.all(['id' in folder ? folder.id : storage.addFolder(folder.name), storage.prepare()])
+      // Noted first: a persona without calendars is not looked at for a day, and the app may be ended right after this.
+      people.sooner(persona.id, soon(now()))
+      this.plan()
       const { resource } = await storage.addCalendar({ name, link, folder: into, color: colour, timeZone })
       return this.#place(persona, resource)
     })
@@ -258,8 +261,15 @@ export class Calendars {
       people.postpone(persona.id, now() + 15 * MINUTE)
       this.plan()
       if (persona.allowed || await this.#mayAgain(persona)) await this.#round(persona, until)
+      // The round chose when the next one is. What someone began meanwhile is looked after sooner than that.
+      if (this.#isBusy(persona.id)) people.sooner(persona.id, now() + LOOK_AFTER)
     }
     this.plan()
+  }
+
+  /** Whether a calendar of a persona is being updated. */
+  #isBusy(persona: string): boolean {
+    return [...this.#running.keys()].some(id => id.startsWith(`${persona}.`))
   }
 
   /** Has `work` called when there is something to do. */
