@@ -16,7 +16,7 @@
   // Ten requests a minute under /auth/ for each visitor, which is five times signing in. Hypersona takes 30 from one address.
   "ratelimits": [{ "name": "SIGN_INS", "namespace_id": "1", "simple": { "limit": 10, "period": 60 } }],
   // The settings that are not secret. COOKIE_KEY and SERVICE_KEY are, and are never in a file of this repository.
-  "vars": { "DATABASES": "eu", "APP_URL": "https://calendars.hypersona.org", "HYPERSONA_URL": "https://app.hypersona.org", "HYPERSONA_VERIFICATION": "" },
+  "vars": { "DATABASES": "eu", "APP_URL": "https://calendars.hypersona.org", "HYPERSONA_URL": "https://app.hypersona.org", "HYPERSONA_VERIFICATION": "hsv_83689c6567e7a55859bb1462" },
   // The platform's own line for each request holds the full address, and the address a sign-in returns to holds its
   // code. So those lines and the traces stay off.
   "observability": {
