@@ -1,8 +1,8 @@
 ---
 title: Terms of use
 version: "1.0"
-date: 2026-12-27
-status: draft
+date: 2026-12-28
+status: published
 ---
 
 These are the terms for Calendar Feeds, at calendars.hypersona.org. They take about three minutes to read.

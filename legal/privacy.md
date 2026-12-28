@@ -1,8 +1,8 @@
 ---
 title: Privacy notice
 version: "1.0"
-date: 2026-12-27
-status: draft
+date: 2026-12-28
+status: published
 ---
 
 Calendar Feeds, at calendars.hypersona.org, reads the calendars you follow and writes their events to your own Hypersona. This notice says what it handles for that. The [Hypersona Privacy Policy](https://hypersona.org/legal/privacy) covers your account and everything that is kept in your Hypersona.
