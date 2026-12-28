@@ -4,7 +4,7 @@
  * is going, are read from the person's Hypersona every time.
  */
 import { randomInt } from 'node:crypto'
-import { COLOURS, HOLIDAYS_LINK, type Calendar, type CalendarDetails, type Colour, type Folder, type Found, type Home, type Look, type LookAt, type LinkProblem, type NewCalendar } from '../../shared/api.ts'
+import { COLOURS, HOLIDAYS_LINK, type Calendar, type CalendarChange, type CalendarDetails, type Colour, type Folder, type Found, type Home, type Look, type LookAt, type LinkProblem, type NewCalendar } from '../../shared/api.ts'
 import { refused, type Hypersona } from '../auth/hypersona.ts'
 import type { CalendarEvent } from '../calendar/read.ts'
 import { addressOf } from '../link/address.ts'
@@ -13,10 +13,11 @@ import { OWN_DOMAINS, sourceOf } from '../link/source.ts'
 import type { Log } from '../log.ts'
 import type { PersonaRow, PersonStore } from '../person/store.ts'
 import { DAY, dayStart, firstOf, happenings, MOST_SHOWN, SHOWN } from './agenda.ts'
-import { failureOf, historyOf, isGivenUp, isTime, later, needsLink, REMOVING, totalOf, withFailure, withoutFailure, zoneOf } from './going.ts'
+import { failureOf, historyOf, isGivenUp, isRemoving, isTime, later, movingOf, movingTo, needsLink, placesOf, removingFrom, totalOf, withFailure, withoutFailure, zoneOf } from './going.ts'
 import type { SyncedCalendarData } from './kinds.ts'
+import { move } from './move.ts'
 import { parallel } from './parallel.ts'
-import { eventOf, FolderGone, PersonaStorage, type SyncedCalendar, type Wait } from './storage.ts'
+import { emptyWhenGone, eventOf, FolderGone, PersonaStorage, type SyncedCalendar, type Wait } from './storage.ts'
 import { readLink, soon, update } from './update.ts'
 
 export interface Surroundings {
@@ -106,7 +107,7 @@ export class Calendars {
     return this.#at(since, id, async (place, calendar) => {
       const [shown, folders] = await Promise.all([this.#shown(place, calendar, running), place.storage.folders()])
       const now = this.#with.now()
-      const folder = folders.find(one => one.id === calendar.data.folder)?.name ?? calendar.data.name
+      const folder = folders.find(one => one.id === calendar.data.folder) ?? { id: calendar.data.folder, name: calendar.data.name }
       return { ...shown, folder, events: totalOf(calendar.data, now), updates: historyOf(calendar.data, now) }
     })
   }
@@ -152,6 +153,9 @@ export class Calendars {
       const storage = this.#storage(persona.storage)
       if ('id' in folder && !await storage.offers(folder.id)) return 'not_found'
       const [into] = await Promise.all(['id' in folder ? folder.id : storage.addFolder(folder.name), storage.prepare()])
+      // Noted first: a persona without calendars is not looked at for a day, and the app may be ended right after this.
+      people.sooner(persona.id, soon(now()))
+      this.plan()
       const { resource } = await storage.addCalendar({ name, link, folder: into, color: colour, timeZone })
       return this.#place(persona, resource)
     })
@@ -176,12 +180,40 @@ export class Calendars {
       // Whoever deleted the folder gets a new one once they want its events again.
       if (following && !await storage.hasFolder(data.folder)) {
         change.folder = await storage.addFolder(data.name)
-        change.syncToken = undefined
+        // Its events may still have been on their way there.
+        change.syncToken = movingOf(data) ? data.syncToken : undefined
       }
       if (!await storage.changeCalendar(resource, change)) return 'not_found'
       // Whoever did this very often gets the events with the next update.
       if (following && people.mayOpen(now(), MOST_OPENED)) await this.#soon(place)
       else this.plan()
+      return 'done'
+    })
+  }
+
+  /** Changes what a calendar is called, its colour or its folder. Its events move along to another folder. */
+  async change(since: number, id: string, { name, colour, folder }: CalendarChange): Promise<'done' | { refused: 'no_folder' } | 'not_found' | undefined> {
+    const { people, now } = this.#with
+    return this.#at(since, id, async (place, { data }) => {
+      const { persona, storage, resource } = place
+      if (folder && 'id' in folder && folder.id !== data.folder && !(await storage.offers(folder.id) && await storage.hasFolder(folder.id))) return { refused: 'no_folder' }
+      const into = folder === undefined ? data.folder : 'id' in folder ? folder.id : await storage.addFolder(folder.name)
+      const moves = into !== data.folder
+      if (moves) {
+        this.#halt(id)
+        // Noted first: a persona with only paused calendars is not looked at for a day, and the app may be ended right after this.
+        people.sooner(persona.id, now() + LOOK_AFTER)
+        this.plan()
+      }
+      const changed = await storage.changeCalendar(resource, latest => ({
+        ...(name === undefined ? {} : { name }),
+        ...(colour === undefined ? {} : { color: colour }),
+        ...(!moves || latest.folder === into || isRemoving(latest) ? {} : { folder: into, syncToken: movingTo(into, latest) }),
+      }))
+      if (!changed) return 'not_found'
+      if (!moves) return 'done'
+      // An update follows the move. Whoever did this very often has the events moved with the next round.
+      if (people.mayOpen(now(), MOST_OPENED)) await this.#instead(place)
       return 'done'
     })
   }
@@ -211,7 +243,7 @@ export class Calendars {
       if (events === 'keep') await storage.removeCalendar(resource)
       else {
         // Its events go first. Should that be broken off, the next update sees what was wanted.
-        await storage.changeCalendar(resource, { syncToken: REMOVING, paused: true })
+        await storage.changeCalendar(resource, latest => ({ syncToken: removingFrom(latest), paused: true }))
         people.sooner(persona.id, now() + 10 * MINUTE)
         await this.#instead(place)
       }
@@ -230,8 +262,15 @@ export class Calendars {
       people.postpone(persona.id, now() + 15 * MINUTE)
       this.plan()
       if (persona.allowed || await this.#mayAgain(persona)) await this.#round(persona, until)
+      // The round chose when the next one is. What someone began meanwhile is looked after sooner than that.
+      if (this.#isBusy(persona.id)) people.sooner(persona.id, now() + LOOK_AFTER)
     }
     this.plan()
+  }
+
+  /** Whether a calendar of a persona is being updated. */
+  #isBusy(persona: string): boolean {
+    return [...this.#running.keys()].some(id => id.startsWith(`${persona}.`))
   }
 
   /** Has `work` called when there is something to do. */
@@ -269,18 +308,19 @@ export class Calendars {
     const began = now()
     try {
       const calendars = await this.#storage(persona.storage).calendars()
-      const removing = calendars.filter(({ data }) => data.syncToken === REMOVING)
-      const active = calendars.filter(({ data }) => data.syncToken !== REMOVING && !data.paused && !isGivenUp(data, began))
+      // What the person asked for goes first: events that are deleted or move, also of a calendar that is paused.
+      const asked = calendars.filter(({ data }) => isRemoving(data) || movingOf(data))
+      const active = calendars.filter(({ data }) => !isRemoving(data) && !movingOf(data) && !data.paused && !isGivenUp(data, began))
       // Another app can have added more calendars than are updated in one round, and a round can be broken off again and
       // again. As each round begins somewhere else, every calendar still gets its turn.
       const first = active.length > 0 ? randomInt(active.length) : 0
       const turns = [...active.slice(first), ...active.slice(0, first)].slice(0, MOST_CALENDARS)
-      for (const { resource, data } of [...removing, ...turns]) {
+      for (const { resource, data } of [...asked, ...turns]) {
         if (this.#ended) return
         if (now() > until) return people.postpone(persona.id, now() + MINUTE)
-        if (data.syncToken === REMOVING || isTime(data, persona.updated, began)) await this.#update(this.#place(persona, resource))
+        if (isRemoving(data) || movingOf(data) || isTime(data, persona.updated, began)) await this.#update(this.#place(persona, resource))
       }
-      people.worked(persona.id, began, removing.length + active.length > 0 ? soon(now()) : now() + DAY)
+      people.worked(persona.id, began, asked.length + active.length > 0 ? soon(now()) : now() + DAY)
     }
     catch (error) {
       if (refused(error)) return people.lost(persona.id, now())
@@ -335,16 +375,23 @@ export class Calendars {
       calendar = await storage.calendar(resource)
       // The person may have deleted it in Hypersona. Its events are theirs.
       if (!calendar) return
-      if (calendar.data.syncToken === REMOVING) return await this.#clear(calendar, storage)
+      if (isRemoving(calendar.data)) return await this.#clear(calendar, storage)
+      const stopped = () => this.#ended || this.#stopped.has(id)
+      if (movingOf(calendar.data)) {
+        await move(calendar, storage, { now, stopped })
+        calendar = await storage.calendar(resource)
+        if (!calendar || movingOf(calendar.data) || isRemoving(calendar.data)) return
+      }
       if (calendar.data.paused) return
-      await update(calendar, storage, { internet, now, stopped: () => this.#ended || this.#stopped.has(id), written: (done, of) => void this.#written.set(id, { done, of }) })
+      await update(calendar, storage, { internet, now, stopped, written: (done, of) => void this.#written.set(id, { done, of }) })
       this.#tried.set(id, { at: now(), worked: true })
     }
     catch (error) {
       this.#tried.set(id, { at: now(), worked: false })
       if (refused(error)) return people.lost(persona.id, now())
       if (!(error instanceof FolderGone)) log('update.failed', error)
-      if (this.#ended || !calendar || calendar.data.syncToken === REMOVING) return
+      if (this.#ended || !calendar || isRemoving(calendar.data)) return
+      if (error instanceof FolderGone && calendar.data.paused) return
       // Whoever deletes the folder wants no new events in it.
       const change = error instanceof FolderGone ? { paused: true } : (latest: SyncedCalendarData) => ({ updates: withFailure(latest, now(), 'not_saved') })
       if (typeof change === 'function' && failureOf(calendar.data, now())?.problem === 'not_saved') return
@@ -354,8 +401,8 @@ export class Calendars {
 
   /** Removes a calendar with its events. It may be broken off and goes on later. */
   async #clear({ resource, data }: SyncedCalendar, storage: PersonaStorage): Promise<void> {
-    const events = await storage.events(data.folder).catch(emptyWhenGone)
-    await parallel(events.filter(({ data }) => data.calendar === resource), async (event) => {
+    const events = await Promise.all(placesOf(data).map(folder => storage.events(folder).catch(emptyWhenGone)))
+    await parallel(events.flat().filter(({ data }) => data.calendar === resource), async (event) => {
       if (!this.#ended) await storage.removeEvent(event.resource, resource)
     })
     if (!this.#ended) await storage.removeCalendar(resource)
@@ -369,7 +416,8 @@ export class Calendars {
     const { name, color, paused } = data
     const state = paused ? 'paused' : needsLink(data, now()) ? 'needs_link' : 'following'
     const tried = this.#tried.get(id)
-    const busy = !paused && (running.has(id) || historyOf(data, now()).length === 0)
+    const moving = movingOf(data) !== undefined
+    const busy = (running.has(id) && (moving || !paused)) || (!paused && (moving || historyOf(data, now()).length === 0))
     const written = this.#written.get(id)
     const updated = upToDate(data, now(), [persona.updated, tried?.worked ? tried.at : undefined])
     return {
@@ -395,6 +443,8 @@ export class Calendars {
       if (problem !== undefined) return known?.event
       try {
         const found = await storage.event(address)
+        // One that moves is shown as it was until the calendar knows its new address.
+        if (found === undefined && movingOf(data)) return known?.event
         if (found?.calendar !== resource) return undefined
         const event = eventOf(found)
         this.#read.set(address, { version: etag, event })
@@ -439,7 +489,7 @@ export class Calendars {
 
   /** The synced calendars of a persona, without those that are being removed. */
   async #all(storage: PersonaStorage): Promise<SyncedCalendar[]> {
-    return (await storage.calendars()).filter(({ data }) => data.syncToken !== REMOVING)
+    return (await storage.calendars()).filter(({ data }) => !isRemoving(data))
   }
 
   /** Does something with a calendar of this person. */
@@ -454,7 +504,7 @@ export class Calendars {
     if (resource === undefined) return 'not_found'
     return this.#reach(persona.id, async () => {
       const calendar = await storage.calendar(resource)
-      return calendar && calendar.data.syncToken !== REMOVING ? work(this.#place(persona, resource), calendar) : 'not_found'
+      return calendar && !isRemoving(calendar.data) ? work(this.#place(persona, resource), calendar) : 'not_found'
     })
   }
 
@@ -481,11 +531,6 @@ export class Calendars {
     this.#storages.set(storage, known)
     return known
   }
-}
-
-function emptyWhenGone(error: unknown): [] {
-  if (error instanceof FolderGone) return []
-  throw error
 }
 
 /** The link as it is kept, or why it is none. */

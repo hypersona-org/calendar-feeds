@@ -61,8 +61,8 @@ export interface Home {
 
 /** `GET /api/calendars/{id}` */
 export interface CalendarDetails extends Calendar {
-  /** The name of the folder its events are in. */
-  folder: string
+  /** The folder its events are in, or are moving to. */
+  folder: Folder
   events: number
   /** A page where the person can read their events, when Hypersona gives one. */
   open?: string
@@ -120,6 +120,9 @@ export interface NewCalendar {
   colour: Colour
   timeZone: string
 }
+
+/** `PATCH /api/calendars/{id}`, with what is different. Answers 409 when the folder is not there any more. */
+export type CalendarChange = Partial<Pick<NewCalendar, 'name' | 'colour' | 'folder'>>
 
 /** Stands for the Belgian public holidays, which this service knows itself. */
 export const HOLIDAYS_LINK = 'holidays:be'

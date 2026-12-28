@@ -167,7 +167,7 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     const field = shown.page.getByLabel('The calendar’s link')
     await field.fill('https://runningclub.example/new.ics')
     await field.press('Enter')
-    await shown.page.getByText('This calendar is not shared by link').waitFor()
+    await shown.page.getByText('This website did not let us in').waitFor()
     expect(await field.inputValue()).toBe('https://runningclub.example/new.ics')
     answers['PUT /calendars/c2/link'] = {}
     answers['GET /calendars/c2'] = { ...BROKEN, state: 'following' }
@@ -276,6 +276,47 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     go()
     await page.getByRole('alert').getByText('That did not work').waitFor()
     await page.getByRole('switch', { name: 'Keep up to date', checked: true }).waitFor()
+  })
+
+  it('changes the name, the colour and the folder of a calendar', async () => {
+    const answers: Answers = { 'GET /home': HOME, 'GET /calendars/c1': DETAILS, 'GET /personas/p1/folders': FOLDERS, 'PATCH /calendars/c1': 500 }
+    const shown = await open(answers, '/calendars/c1')
+    const { page } = shown
+    await button(page, 'Change').click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('212 events in Personal').waitFor()
+    // Someone can type at once.
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.type('Sam’s calendar')
+    await heading(page, 'Sam’s calendar').waitFor()
+    await choose(page, 'green')
+    await button(page, 'Events').click()
+    await choose(page, 'Holidays')
+    await dialog.getByText('The 212 events move along to Holidays.').waitFor()
+    await isSound(shown)
+    await button(page, 'Save').click()
+    await dialog.getByText('That did not work. Try again in a moment.').waitFor()
+    answers['PATCH /calendars/c1'] = 204
+    answers['GET /calendars/c1'] = { ...DETAILS, name: 'Sam’s calendar', colour: 'green', folder: FOLDERS[1]! }
+    await button(page, 'Save').click()
+    await dialog.waitFor({ state: 'detached' })
+    await page.getByText('In the folder Holidays').waitFor()
+    expect(sent(shown)).toEqual(Array(2).fill(['PATCH', '/calendars/c1', { name: 'Sam’s calendar', colour: 'green', folder: { id: 'f2' } }]))
+  })
+
+  it('sends only what is different, and offers a new folder', async () => {
+    const shown = await open({ 'GET /home': HOME, 'GET /calendars/c1': DETAILS, 'GET /personas/p1/folders': FOLDERS, 'PATCH /calendars/c1': 204 }, '/calendars/c1')
+    const { page } = shown
+    await button(page, 'Change').click()
+    await button(page, 'Save').click()
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    expect(sent(shown)).toEqual([])
+    await button(page, 'Change').click()
+    await button(page, 'Events').click()
+    await choose(page, 'New folder')
+    await button(page, 'Save').click()
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    expect(sent(shown)).toEqual([['PATCH', '/calendars/c1', { folder: { name: 'Sam’s agenda' } }]])
   })
 
   it('says so when Hypersona can’t save or show events', async () => {
@@ -399,7 +440,7 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
 describe.concurrent('with an email address as every name', () => {
   // The name Google gives someone's own calendar: long, and with no place to break it.
   const NAME = 'noor.vandenbroucke1984@mail.example'
-  const named = <C extends Calendar>(calendar: C): C => ({ ...calendar, name: NAME, folder: NAME, coming: calendar.coming.map(event => ({ ...event, title: NAME })), ...(calendar.next ? { next: { ...calendar.next, title: NAME } } : {}) })
+  const named = <C extends Calendar>(calendar: C): C => ({ ...calendar, name: NAME, ...('folder' in calendar ? { folder: { id: 'f9', name: NAME } } : {}), coming: calendar.coming.map(event => ({ ...event, title: NAME })), ...(calendar.next ? { next: { ...calendar.next, title: NAME } } : {}) })
   const everywhere: Answers = {
     'GET /home': { personas: PROBLEMS.personas.map(persona => ({ ...persona, name: NAME })), calendars: PROBLEMS.calendars.map(named) },
     'GET /calendars/c1': named(DETAILS),
@@ -421,6 +462,7 @@ describe.concurrent('with an email address as every name', () => {
     ['calendar', everywhere, '/calendars/c1', page => button(page, 'Update now').waitFor()],
     ['calendar with a broken link', everywhere, '/calendars/c2', page => heading(page, 'This link stopped working').waitFor()],
     ['dialog to stop', everywhere, '/calendars/c1', page => button(page, 'Remove this calendar').click()],
+    ['dialog to change', everywhere, '/calendars/c1', page => button(page, 'Change').click()],
     ['dialog to add', everywhere, '/', add],
     ['steps to find a link', everywhere, '/?add=google', page => page.getByRole('dialog').waitFor()],
     ['calendar that was found', everywhere, '/', find],

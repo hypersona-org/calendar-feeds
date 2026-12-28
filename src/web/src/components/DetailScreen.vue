@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowUpRight, LockKeyhole, RefreshCw } from '@lucide/vue'
+import { ArrowLeft, ArrowUpRight, LockKeyhole, Pencil, RefreshCw } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import type { Calendar, CalendarDetails, LinkProblem, Persona } from '../../../shared/api.ts'
 import { api, isOver } from '../lib/api.ts'
 import { busyWords, dateTile, isComing, lastUpdatedWords, many, momentWords, timeWords, updatedWords } from '../lib/days.ts'
 import { askWhile } from '../lib/screen.ts'
-import { PAGE_INSTEAD, pageInstead, placeOf, PROBLEMS, updateWords } from '../lib/sources.ts'
+import { PAGE_INSTEAD, pageInstead, placeOf, problemWords, updateWords } from '../lib/sources.ts'
+import ChangeDialog from './ChangeDialog.vue'
 import NoticeBar from './NoticeBar.vue'
 import PasteField from './PasteField.vue'
 import PersonaMark from './PersonaMark.vue'
@@ -22,6 +23,7 @@ const details = ref<CalendarDetails>()
 const wanted = ref<boolean>()
 const updating = ref(false)
 const removing = ref(false)
+const changing = ref(false)
 const replacing = ref(false)
 const link = ref('')
 const looking = ref(false)
@@ -56,7 +58,7 @@ const next = computed(() => {
 const wrong = computed((): readonly [string, string] | undefined => {
   const page = pageInstead(link.value)
   if (page) return PAGE_INSTEAD[page]
-  return problem.value ? PROBLEMS[problem.value] : undefined
+  return problem.value ? problemWords(problem.value, link.value) : undefined
 })
 const following = computed({
   get: () => calendar.value?.state !== 'paused',
@@ -101,6 +103,12 @@ async function change(work: () => Promise<unknown>): Promise<void> {
   emit('changed')
 }
 
+async function wasChanged(): Promise<void> {
+  changing.value = false
+  await load()
+  emit('changed')
+}
+
 async function updateNow(): Promise<void> {
   updating.value = true
   await change(() => api.updateNow(props.id))
@@ -130,7 +138,10 @@ async function replace(text: string): Promise<void> {
           <h1 class="mt-[18px]">{{ calendar.name }}</h1>
           <div class="mt-[7px] font-[550]">{{ status }}</div>
         </div>
-        <button v-if="calendar.state === 'following'" type="button" class="btn bg-white" :disabled="updating || calendar.busy" @click="updateNow"><RefreshCw :class="updating || calendar.busy ? 'motion-safe:animate-spin' : ''" />{{ updating || calendar.busy ? 'Updating…' : 'Update now' }}</button>
+        <div class="flex flex-wrap gap-3">
+          <button type="button" class="btn bg-white" :disabled="!details" @click="changing = true"><Pencil />Change</button>
+          <button v-if="calendar.state === 'following'" type="button" class="btn bg-white" :disabled="updating || calendar.busy" @click="updateNow"><RefreshCw :class="updating || calendar.busy ? 'motion-safe:animate-spin' : ''" />{{ updating || calendar.busy ? 'Updating…' : 'Update now' }}</button>
+        </div>
       </div>
 
       <p v-if="failed" class="mx-1 mt-4 font-[550] text-bad" role="alert">That did not work. Try again in a moment.</p>
@@ -161,7 +172,7 @@ async function replace(text: string): Promise<void> {
             </div>
             <div>
               <PersonaMark :name="persona" />
-              <div class="min-w-0 flex-1"><b class="font-bold">{{ persona }}</b><div class="truncate text-sm text-muted">{{ calendar.folder === undefined ? '\u00a0' : `In the folder ${calendar.folder}` }}</div></div>
+              <div class="min-w-0 flex-1"><b class="font-bold">{{ persona }}</b><div class="truncate text-sm text-muted">{{ calendar.folder === undefined ? '\u00a0' : `In the folder ${calendar.folder.name}` }}</div></div>
               <a v-if="calendar.open" :href="calendar.open" class="font-[650] text-go">Open</a>
             </div>
             <div v-if="!broken">
@@ -182,6 +193,7 @@ async function replace(text: string): Promise<void> {
         <span class="flex-1 text-sm text-muted">To change an event, change it {{ calendar.source === 'web' ? `at ${place}` : `in ${place}` }}. It follows here within the hour.</span>
         <button type="button" class="font-bold text-bad" @click="removing = true">Remove this calendar</button>
       </div>
+      <ChangeDialog v-if="changing && details" :calendar="details" :persona="persona" @close="changing = false" @changed="wasChanged" @failed="emit('failed', $event)" />
       <RemoveDialog v-if="removing && details" :calendar="details" :persona="persona" @close="removing = false" @removed="emit('removed')" @failed="emit('failed', $event)" />
     </template>
   </main>

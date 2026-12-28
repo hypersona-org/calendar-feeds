@@ -52,7 +52,7 @@ export const FOUND: Found = {
 export const FOLDERS: Folder[] = [{ id: 'f1', name: 'Events' }, { id: 'f2', name: 'Holidays' }, { id: 'f3', name: 'School' }]
 
 export const DETAILS: CalendarDetails = {
-  ...AGENDA, folder: 'Events', events: 212, open: 'https://app.hypersona.org/',
+  ...AGENDA, folder: FOLDERS[0]!, events: 212, open: 'https://app.hypersona.org/',
   updates: [{ at: updated(12), added: 2, changed: 1, removed: 0 }, { at: updated(72), added: 0, changed: 3, removed: 1 }, { at: updated(4_000), added: 209, changed: 0, removed: 0 }],
 }
-export const BROKEN: CalendarDetails = { ...BROKEN_CLUB, folder: 'Running', events: 31, updates: [{ at: updated(52), problem: 'gone' }, { at: '2026-12-20T17:00:00+01:00', added: 31, changed: 0, removed: 0 }] }
+export const BROKEN: CalendarDetails = { ...BROKEN_CLUB, folder: { id: 'f4', name: 'Running' }, events: 31, updates: [{ at: updated(52), problem: 'gone' }, { at: '2026-12-20T17:00:00+01:00', added: 31, changed: 0, removed: 0 }] }

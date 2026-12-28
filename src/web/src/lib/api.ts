@@ -1,4 +1,4 @@
-import type { CalendarDetails, Folder, Home, LinkProblem, Look, NewCalendar } from '../../../shared/api.ts'
+import type { CalendarChange, CalendarDetails, Folder, Home, LinkProblem, Look, NewCalendar } from '../../../shared/api.ts'
 
 /** Nobody is signed in (any more). */
 export class SignedOut extends Error {}
@@ -33,6 +33,7 @@ export const api = {
   details: (id: string) => ask<CalendarDetails>('GET', of(id)),
   updateNow: (id: string) => ask<undefined>('POST', `${of(id)}/update`),
   follow: (id: string, following: boolean) => ask<undefined>('PATCH', of(id), { following }),
+  change: (id: string, change: CalendarChange) => ask<undefined>('PATCH', of(id), change),
   replaceLink: (id: string, link: string) => ask<{ problem?: LinkProblem }>('PUT', `${of(id)}/link`, { link }),
   remove: (id: string, events: 'keep' | 'delete') => ask<undefined>('DELETE', `${of(id)}?events=${events}`),
   signOut: () => ask<undefined>('POST', '/sign-out'),

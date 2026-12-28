@@ -3,7 +3,7 @@ import { Hand } from '@lucide/vue'
 import { computed, onMounted, ref } from 'vue'
 import type { Colour, Found, LinkProblem, Persona, Source } from '../../../shared/api.ts'
 import { api, isOver } from '../lib/api.ts'
-import { OURS, PAGE_INSTEAD, pageInstead, PROBLEMS } from '../lib/sources.ts'
+import { OURS, PAGE_INSTEAD, pageInstead, problemWords } from '../lib/sources.ts'
 import FoundPanel from './FoundPanel.vue'
 import LinkHelp from './LinkHelp.vue'
 import ModalDialog from './ModalDialog.vue'
@@ -25,7 +25,7 @@ const found = ref<Found>()
 const instead = computed(() => pageInstead(link.value))
 const wrong = computed((): readonly [string, string] | undefined => {
   if (instead.value) return PAGE_INSTEAD[instead.value]
-  return problem.value && looked.value === link.value ? problem.value === 'ours' ? OURS : PROBLEMS[problem.value] : undefined
+  return problem.value && looked.value === link.value ? problem.value === 'ours' ? OURS : problemWords(problem.value, link.value) : undefined
 })
 /** Someone who copied the wrong thing sees where the right link is. */
 const help = computed(() => instead.value ?? source.value)

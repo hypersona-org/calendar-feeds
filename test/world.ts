@@ -134,6 +134,7 @@ export class World {
       details: (...given) => calendars.details(...given),
       updateNow: (...given) => calendars.updateNow(...given),
       follow: (...given) => calendars.follow(...given),
+      change: (...given) => calendars.change(...given),
       replaceLink: (...given) => calendars.replaceLink(...given),
       remove: (...given) => calendars.remove(...given),
     }

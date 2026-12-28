@@ -3,12 +3,13 @@
  * write there too, so an address in a document can lead anywhere. Nothing outside this storage is ever asked for.
  */
 import { randomUUID } from 'node:crypto'
-import { createClient, LwsError, type Client, type Collection, type Entity } from '@hypersona-org/sdk'
+import { createClient, LwsError, ShapeMismatchError, type Client, type Collection, type Entity } from '@hypersona-org/sdk'
 import type { TokenSource } from '@hypersona-org/sdk/oauth'
 import type { Folder } from '../../shared/api.ts'
 import { keyOf } from '../calendar/names.ts'
 import type { CalendarEvent } from '../calendar/read.ts'
 import { EVENT, SYNCED_CALENDAR, type EventData, type SyncedCalendarData } from './kinds.ts'
+import { parallel } from './parallel.ts'
 
 export type SyncedCalendar = Entity<SyncedCalendarData>
 
@@ -18,6 +19,12 @@ export class FolderGone extends Error {
     super('The folder is gone')
     this.name = 'FolderGone'
   }
+}
+
+/** Nothing, for what is in a folder that is gone. */
+export function emptyWhenGone(error: unknown): [] {
+  if (error instanceof FolderGone) return []
+  throw error
 }
 
 /** How long to wait, in milliseconds. */
@@ -134,9 +141,16 @@ export class PersonaStorage {
     await this.#latest(calendars, resource, entity => calendars.remove(entity))
   }
 
-  /** Every event in a folder. Anything else in it is left out. */
+  /**
+   * Every event in a folder. Anything else in it is left out, and so is an event that is deleted while the folder is
+   * read: only a folder that can't be listed is gone.
+   */
   async events(folder: string): Promise<Entity<EventData>[]> {
-    return this.#inside(folder, events => events.list())
+    const pages = await this.#inside(folder, () => this.#client.lws.list(folder))
+    const documents = pages.flatMap(({ items }) => items).filter(({ type }) => !type.includes('Container'))
+    const events = await this.#events()
+    const found = await parallel(documents, ({ id }) => this.#read(events, id).catch(nothingWhenOther))
+    return found.filter(event => event !== undefined)
   }
 
   async event(resource: string): Promise<EventData | undefined> {
@@ -159,6 +173,33 @@ export class PersonaStorage {
       await events.update(entity, { ...event, ...(attendee ? { attendee } : {}), ...(organizer ? { organizer } : {}) })
       return true
     }) ?? false
+  }
+
+  /**
+   * Writes an event in another folder and deletes it where it was, with everything that is in it. Answers with the new
+   * one, or with undefined when it was deleted or taken out of its calendar in the meantime.
+   */
+  async moveEvent(event: Entity<EventData>, folder: string): Promise<Entity<EventData> | undefined> {
+    const events = await this.#events()
+    let one: Entity<EventData> | undefined = event
+    for (let tries = 1; one && one.data.calendar === event.data.calendar; tries++) {
+      const { data, rest } = one
+      const idempotencyKey = randomUUID()
+      const moved = await this.#inside(folder, into => this.#patiently(() => into.create(data, { idempotencyKey, ...(rest ? { rest } : {}) })))
+      const old = one
+      try {
+        await this.#patiently(() => events.remove(old))
+        return moved
+      }
+      catch (error) {
+        const isChanged = error instanceof LwsError && error.status === 412 && tries < TRIES
+        if (!isChanged && !isGone(error)) throw error
+        // Someone changed or deleted it since it was read, so the new one is not what it is now.
+        await events.remove(moved)
+        one = await this.#read(events, event.resource)
+      }
+    }
+    return undefined
   }
 
   /** Makes an event belong to a calendar. */
@@ -260,6 +301,12 @@ export class PersonaStorage {
 /** Whether a document is not there. A refusal is a 404 too, and then it has a code. */
 function isGone(error: unknown): boolean {
   return error instanceof LwsError && (error.status === 404 || error.status === 410) && error.code === undefined
+}
+
+/** Nothing, for a document of another kind and for one that can't be read as any. */
+function nothingWhenOther(error: unknown): undefined {
+  if (error instanceof ShapeMismatchError && (error.code === 'not-this-shape' || error.code === 'unreadable')) return undefined
+  throw error
 }
 
 /** An event as it is kept in Hypersona. */

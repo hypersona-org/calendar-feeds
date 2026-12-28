@@ -49,6 +49,7 @@ export class PersonObject extends DurableObject<Env> {
   details(...given: Given<'details'>) { return this.#open.calendars.details(...given) }
   updateNow(...given: Given<'updateNow'>) { return this.#open.calendars.updateNow(...given) }
   follow(...given: Given<'follow'>) { return this.#open.calendars.follow(...given) }
+  change(...given: Given<'change'>) { return this.#open.calendars.change(...given) }
   replaceLink(...given: Given<'replaceLink'>) { return this.#open.calendars.replaceLink(...given) }
   remove(...given: Given<'remove'>) { return this.#open.calendars.remove(...given) }
 
