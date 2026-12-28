@@ -137,6 +137,12 @@ describe('following a calendar', () => {
     }
     await page.home()
     expect(asked.filter(one => one.startsWith('HEAD') || one.endsWith('.meta'))).toEqual([])
+    // Also when the app was asleep, it asks once where everything is, for each of the two kinds.
+    world.inside.clear()
+    asked.length = 0
+    const again = new Page(world, await world.connected(NOOR))
+    expect((await again.home()).calendars[0]!.coming).toHaveLength(2)
+    expect(asked.filter(one => one.endsWith('/storage'))).toHaveLength(2)
   })
 
   it('writes to a folder that is there, and leaves what others put in it alone', async () => {

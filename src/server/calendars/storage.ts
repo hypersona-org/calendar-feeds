@@ -36,6 +36,7 @@ export class PersonaStorage {
   readonly #wait: Wait
   // What the SDK finds out about a kind is asked once.
   readonly #found = new Map<string, string>()
+  readonly #looking = new Map<string, Promise<unknown>>()
   /** The folders the person could choose from. */
   readonly #offered = new Set<string>()
 
@@ -94,6 +95,8 @@ export class PersonaStorage {
   }
 
   async calendars(): Promise<SyncedCalendar[]> {
+    // Whoever asks for the calendars asks for their events next. A failure comes back there.
+    this.#events().catch(() => undefined)
     return (await this.#calendars()).list()
   }
 
@@ -198,11 +201,18 @@ export class PersonaStorage {
   }
 
   #events(): Promise<Collection<EventData>> {
-    return this.#client.shape(EVENT, this.#anywhere())
+    return this.#once('events', () => this.#client.shape(EVENT, this.#anywhere()))
   }
 
   #calendars(): Promise<Collection<SyncedCalendarData>> {
-    return this.#client.shape(SYNCED_CALENDAR, this.#anywhere())
+    return this.#once('calendars', () => this.#client.shape(SYNCED_CALENDAR, this.#anywhere()))
+  }
+
+  /** Looks a kind up once, also when many ask for it at the same moment. What failed is looked up again. */
+  #once<T>(kind: string, find: () => Promise<T>): Promise<T> {
+    const looking = this.#looking.get(kind) as Promise<T> | undefined ?? find().finally(() => this.#looking.delete(kind))
+    this.#looking.set(kind, looking)
+    return looking
   }
 
   #home(): Promise<Collection<SyncedCalendarData>> {
