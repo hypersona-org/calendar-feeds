@@ -24,7 +24,7 @@ Each person has a database of their own, a Cloudflare Durable Object in the EU. 
 - how the last update of each persona went: when, how often it failed since, and when the next one is;
 - when they last signed out, and when they opened a link in the last hour, without which link.
 
-Nothing about a calendar or an event is in it, and no token is kept anywhere. The calendars, with their links, the choices about them and how each of them is going, are in the person's Hypersona, and so are the events. What the page shows is read from there and forgotten again when the app goes to sleep. `DELETE /api/me` ends an update that is under way and removes the whole database. What is in Hypersona stays there.
+Nothing about a calendar or an event is in it, and no token is kept anywhere. The calendars, with their links, the choices about them and how each of them is going, are in the person's Hypersona, and so are the events. What the page shows is read from there and forgotten again when the app goes to sleep. `DELETE /api/me` ends an update that is under way and removes the whole database. That address needs the person's own session, and the page has no button for it. Whoever asks for removal by mail takes the access of every persona back in Hypersona, and the database is gone after 30 days. What is in Hypersona stays there.
 
 ### What is kept in Hypersona
 

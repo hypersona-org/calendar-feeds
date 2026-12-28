@@ -363,3 +363,13 @@ function sticksOut(): string[] {
   })
   return [...wide, ...out.map(one => `${one.tagName} ${one.textContent}`)]
 }
+
+it.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('shows the legal texts on a %s', async (size) => {
+  const shown = await visit(site, size, {}, '/legal/privacy')
+  await heading(shown.page, 'Privacy notice').waitFor()
+  await isSound(shown)
+  await shown.page.getByRole('link', { name: 'Terms', exact: true }).click()
+  await heading(shown.page, 'Terms of use').waitFor()
+  await isSound(shown)
+  await shown.page.context().close()
+})
