@@ -36,6 +36,8 @@ export class PersonaStorage {
   readonly #wait: Wait
   // What the SDK finds out about a kind is asked once.
   readonly #found = new Map<string, string>()
+  /** The folders the person could choose from. */
+  readonly #offered = new Set<string>()
 
   constructor(storage: string, access: { auth: TokenSource, fetch: typeof fetch }, wait: Wait) {
     this.#client = createClient({ storage, ...access })
@@ -61,10 +63,30 @@ export class PersonaStorage {
   /** The folders of the persona that have a name, without the one that holds the synced calendars themselves. */
   async folders(): Promise<Folder[]> {
     const folders = await this.#client.containers(await this.#root())
-    return folders.flatMap(({ container, title, homeOf }) => {
+    const named = folders.flatMap(({ container, title, homeOf }) => {
       const isOurs = title === LINKS || homeOf?.some(kind => kind.endsWith(SYNCED_CALENDAR.name))
       return title === undefined || isOurs ? [] : [{ id: container, name: title }]
     })
+    for (const { id } of named) this.#offered.add(id)
+    return named
+  }
+
+  /** Whether this is a folder the person can choose. One they could choose before is not looked up again. */
+  async offers(folder: string): Promise<boolean> {
+    return this.#offered.has(folder) || (await this.folders()).some(({ id }) => id === folder)
+  }
+
+  /** Whether a folder is still there. */
+  async hasFolder(folder: string): Promise<boolean> {
+    if (!this.holds(folder)) return false
+    try {
+      await this.#client.lws.head(folder)
+      return true
+    }
+    catch (error) {
+      if (isGone(error)) return false
+      throw error
+    }
   }
 
   async addFolder(name: string): Promise<string> {
@@ -80,9 +102,22 @@ export class PersonaStorage {
     return this.#read(await this.#calendars(), resource)
   }
 
+  /** Finds the folder of the synced calendars, or makes it, so that adding one does not wait for that. */
+  async prepare(): Promise<void> {
+    await this.#home()
+  }
+
   async addCalendar(calendar: SyncedCalendarData): Promise<SyncedCalendar> {
-    const home = await this.#client.shape(SYNCED_CALENDAR, { container: LINKS })
-    return home.create(calendar)
+    const home = await this.#home()
+    try {
+      return await home.create(calendar)
+    }
+    catch (error) {
+      // The person deleted the folder since it was found.
+      if (!isGone(error)) throw error
+      home.forget()
+      return (await this.#home()).create(calendar)
+    }
   }
 
   /** Changes some fields of a synced calendar, and leaves everything else in it. A field given as undefined is emptied. */
@@ -170,9 +205,17 @@ export class PersonaStorage {
     return this.#client.shape(SYNCED_CALENDAR, this.#anywhere())
   }
 
+  #home(): Promise<Collection<SyncedCalendarData>> {
+    return this.#client.shape(SYNCED_CALENDAR, { container: LINKS, ...this.#remembering() })
+  }
+
   #anywhere() {
+    return { anywhere: true, ...this.#remembering() }
+  }
+
+  #remembering() {
     const found = this.#found
-    return { anywhere: true, remember: { getItem: (key: string) => found.get(key) ?? null, setItem: (key: string, value: string) => void found.set(key, value), removeItem: (key: string) => void found.delete(key) } }
+    return { remember: { getItem: (key: string) => found.get(key) ?? null, setItem: (key: string, value: string) => void found.set(key, value), removeItem: (key: string) => void found.delete(key) } }
   }
 
   /** Does something with the newest version of a document, and undefined when it is gone. */

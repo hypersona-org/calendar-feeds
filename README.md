@@ -47,6 +47,7 @@ Each calendar is a document of the kind `SyncedCalendar`, which other apps can r
 3. Otherwise it reads the events in the calendar's folder, compares and writes what changed. An update that is broken off is simply done again, and no event is added twice. Where several events share a `UID`, each of them is known by its start as well.
 4. It writes how it went in the synced calendar.
 
+- Whoever adds, resumes or updates a calendar waits a second and a half for it at most. The update goes on after that, the page asks how it is going, and the app looks after it two minutes later in case Cloudflare ended it.
 - Calendars are updated every hour, give or take five minutes. **Update now** works once a minute, and a person opens at most 60 links an hour and follows at most 20 calendars. When other apps added more to a persona, each round updates 20 of them, not always the same.
 - What fails is tried again after one hour, two hours, four, up to a day, whether it is one website or Hypersona. The page asks for a new link when the link itself was wrong for a day, or when nothing came for two weeks. After two weeks it is no longer tried.
 - Of each calendar the first 2,000 events count, from one year back.
@@ -81,6 +82,7 @@ A line is one of these events with the name, the code and the status of an error
 | `connect.not_started` | Hypersona could not be asked to sign someone in. |
 | `connect.not_finished` | Someone came back from Hypersona and could not be signed in. |
 | `request.failed` | Anything else went wrong while answering. |
+| `link.refused` | Someone gave a link that can't be followed. The code says why, and the status is what the website answered. Which link it was is never written. |
 | `update.failed` | An update could not be finished. It is tried again after one hour, two hours, four, up to a day. |
 
 ### How a link is opened

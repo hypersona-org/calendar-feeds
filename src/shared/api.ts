@@ -34,7 +34,6 @@ export interface Calendar {
   id: string
   name: string
   persona: string
-  folder: string
   colour: Colour
   source: Source
   /** The website it comes from, such as `school.example`. The link itself is never sent to the page. */
@@ -48,6 +47,10 @@ export interface Calendar {
   next?: Happening
   /** Hypersona could not give every event just now, so some may be missing above. */
   unread?: true
+  /** It is being updated right now, or its first events are still to come: asking again shows more. */
+  busy?: true
+  /** How many of its events were written, while many are. */
+  written?: { done: number, of: number }
 }
 
 /** `GET /api/home`. Answers 401 when nobody is signed in, and with an error when Hypersona can't be reached. */
@@ -58,6 +61,8 @@ export interface Home {
 
 /** `GET /api/calendars/{id}` */
 export interface CalendarDetails extends Calendar {
+  /** The name of the folder its events are in. */
+  folder: string
   events: number
   /** A page where the person can read their events, when Hypersona gives one. */
   open?: string

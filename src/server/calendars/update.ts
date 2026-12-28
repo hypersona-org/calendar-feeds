@@ -23,7 +23,7 @@ export const MOST_EVENTS = 2_000
 /** The events that come next are worked out again after this long, also when the calendar did not change. */
 const FRESH = 7 * DAY
 
-export type Read = { reading: Reading, version: Version | undefined } | { problem: LinkProblem } | 'unchanged'
+export type Read = { reading: Reading, version: Version | undefined } | { problem: LinkProblem, status?: number } | 'unchanged'
 
 /** Reads a link, or the holidays that stand for one. */
 export async function readLink(link: string, { internet, now, timeZone, version }: { internet: Internet, now: number, timeZone: string, version?: Version | undefined }): Promise<Read> {
@@ -31,7 +31,7 @@ export async function readLink(link: string, { internet, now, timeZone, version 
   if (link === HOLIDAYS_LINK) return { reading: belgianHolidays(today), version: undefined }
   const opened = await openLink(link, { internet, ownDomains: OWN_DOMAINS, version })
   if (opened.state === 'unchanged') return 'unchanged'
-  if (opened.state === 'failed') return { problem: opened.problem }
+  if (opened.state === 'failed') return opened
   try {
     return { reading: readCalendar(opened.text, { timeZone, now: today, from: new Date(now - 365 * DAY), most: MOST_EVENTS }), version: opened.version }
   }
@@ -47,12 +47,14 @@ export interface Surroundings {
   now: () => number
   /** Whether the person wants something else by now. Then nothing more is written, and the next update goes on. */
   stopped: () => boolean
+  /** Hears how many of the new events were written. */
+  written?: (done: number, of: number) => void
 }
 
 /** An event with the address it has in Hypersona. */
 interface Held { event: CalendarEvent, resource: string }
 
-export async function update({ resource, data }: SyncedCalendar, storage: PersonaStorage, { internet, now, stopped }: Surroundings): Promise<void> {
+export async function update({ resource, data }: SyncedCalendar, storage: PersonaStorage, { internet, now, stopped, written }: Surroundings): Promise<void> {
   const timeZone = zoneOf(data)
   const failure = failureOf(data, now())
   const noted = noteOf(data, now())
@@ -74,7 +76,7 @@ export async function update({ resource, data }: SyncedCalendar, storage: Person
   // The person or another app put this link in the place of another: this is the calendar now, so it is believed at once.
   const doubtful = noted === 'other' ? 0 : noted?.doubtful
   const plan = planUpdate([...held.values()].map(({ event }) => keptOf(event)), reading, new Date(now()), doubtful === undefined ? undefined : new Date(doubtful))
-  const told = await write({ calendar: resource, folder: data.folder, held, plan, storage, stopped })
+  const told = await write({ calendar: resource, folder: data.folder, held, plan, storage, stopped, written })
   if (stopped()) return
   const next: Note = plan.doubtful ? { digest: digestOf(read.reading), at: now(), doubtful: doubtful || now() } : { digest: digestOf(read.reading), at: now(), version }
   const isNews = failure !== undefined || historyOf(data, now()).length === 0 || told.added + told.changed + told.removed > 0
@@ -135,15 +137,17 @@ async function compared(calendar: string, read: Reading, folder: string, storage
 }
 
 /** Writes a plan, and changes `held` to what the folder holds after it. */
-async function write({ calendar, folder, held, plan, storage, stopped }: { calendar: string, folder: string, held: Map<string, Held>, plan: ReturnType<typeof planUpdate>, storage: PersonaStorage, stopped: () => boolean }): Promise<{ added: number, changed: number, removed: number }> {
+async function write({ calendar, folder, held, plan, storage, stopped, written }: { calendar: string, folder: string, held: Map<string, Held>, plan: ReturnType<typeof planUpdate>, storage: PersonaStorage, stopped: () => boolean, written: Surroundings['written'] | undefined }): Promise<{ added: number, changed: number, removed: number }> {
   const told = { added: 0, changed: 0, removed: 0 }
   const add = async (event: CalendarEvent) => {
     held.set(event.key, { event, resource: await storage.addEvent(folder, dataOf(event, calendar)) })
   }
+  written?.(0, plan.add.length)
   await parallel(plan.add, async (event) => {
     if (stopped()) return
     await add(event)
     told.added++
+    written?.(told.added, plan.add.length)
   })
   await parallel(plan.change, async (event) => {
     if (stopped()) return

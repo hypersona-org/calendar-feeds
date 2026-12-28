@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowUpRight, Check, House, Plus, Unlink } from '@lucide/vue'
+import { ArrowUpRight, CalendarPlus, Check, House, Plus, Unlink } from '@lucide/vue'
 import { computed } from 'vue'
 import type { Home, Persona } from '../../../shared/api.ts'
 import { CHRONICLE, connectAddress } from '../lib/addresses.ts'
@@ -26,6 +26,8 @@ const broken = computed(() => props.home.calendars.filter(({ state }) => state =
 // A persona that never was connected is only missed right after trying that, or when there is no other to add a calendar to.
 const lost = computed(() => props.home.personas.filter(({ id, connected, waiting }) => !connected && (waiting || id === props.missed || !props.home.personas.some(one => one.connected))))
 const isNew = computed(() => props.home.calendars.find(({ id }) => id === props.added))
+/** Its events are still coming in. */
+const filling = computed(() => isNew.value?.busy && isNew.value.updated === undefined)
 const following = computed(() => props.home.calendars.filter(({ state }) => state !== 'paused'))
 
 function nameOf(id: string): string {
@@ -43,9 +45,10 @@ function lostWords({ waiting }: Persona): string {
 <template>
   <main class="mx-auto w-full max-w-[1200px] px-4 pt-3 pb-7 sm:px-10 sm:pt-[22px] sm:pb-10">
     <div v-if="isNew" class="mb-5 flex flex-wrap items-center gap-3.5 rounded-[22px] bg-ink py-[13px] pr-3.5 pl-[18px] text-white" role="status">
-      <span class="grid size-[34px] flex-none place-items-center rounded-[11px] bg-(--c) text-ink" :class="isNew.colour"><Check /></span>
-      <div class="min-w-0 flex-1 basis-[200px]"><b class="font-bold">{{ isNew.name }} is in your {{ nameOf(isNew.persona) }} persona</b><div class="text-sm opacity-80">From now on it updates every hour, also while you’re away.</div></div>
-      <a :href="CHRONICLE" class="btn h-[42px] bg-white/16 max-sm:w-full">See it in Chronicle <ArrowUpRight /></a>
+      <span class="grid size-[34px] flex-none place-items-center rounded-[11px] bg-(--c) text-ink" :class="isNew.colour"><CalendarPlus v-if="filling" /><Check v-else /></span>
+      <div v-if="filling" class="min-w-0 flex-1 basis-[200px]"><b class="font-bold">We’re adding {{ isNew.name }} to {{ nameOf(isNew.persona) }}</b><div class="text-sm opacity-80">You don’t have to wait here. It also goes on when you close this page.</div></div>
+      <div v-else class="min-w-0 flex-1 basis-[200px]"><b class="font-bold">{{ isNew.name }} is in your {{ nameOf(isNew.persona) }} persona</b><div class="text-sm opacity-80">From now on it updates every hour, also while you’re away.</div></div>
+      <a v-if="!filling" :href="CHRONICLE" class="btn h-[42px] bg-white/16 max-sm:w-full">See it in Chronicle <ArrowUpRight /></a>
     </div>
     <div v-if="broken.length || lost.length" class="mb-6 grid grid-cols-[minmax(0,1fr)] gap-3">
       <NoticeBar v-for="calendar in broken" :key="calendar.id" :title="`${calendar.name} needs a new link`" :text="`${calendar.updated ? `The old link stopped working on ${dateWords(calendar.updated)}.` : 'The old link stopped working.'} Your events are still here.`">

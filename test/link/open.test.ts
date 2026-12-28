@@ -26,7 +26,7 @@ function internet(answers: Record<string, () => Response | Promise<Response>>, n
 
 const open = (net: Internet, more: Partial<Opening> = {}, link = LINK) => openLink(link, { internet: net, ownDomains: ['hypersona.org'], ...more })
 const to = (address: string, status = 302) => () => new Response('moved', { status, headers: { Location: address } })
-const problem = (word: string) => ({ state: 'failed', problem: word })
+const problem = (word: string, status?: number) => ({ state: 'failed', problem: word, ...(status === undefined ? {} : { status }) })
 
 describe('opening a link', () => {
   it('gives the text and the version', async () => {
@@ -51,12 +51,12 @@ describe('opening a link', () => {
     const net = internet({ [LINK]: () => new Response(null, { status: 304 }) })
     expect(await open(net, { version: { host: 'school.example.org', tag: '"1"' } })).toEqual({ state: 'unchanged' })
     expect(net.asked[0]!.headers.get('If-None-Match')).toBe('"1"')
-    expect(await open(net)).toEqual(problem('unreachable'))
+    expect(await open(net)).toEqual(problem('unreachable', 304))
   })
 
   it('says in a fixed word what is wrong', async () => {
     for (const [status, word] of [[404, 'gone'], [410, 'gone'], [401, 'not_shared'], [403, 'not_shared'], [429, 'busy'], [503, 'busy'], [418, 'unreachable'], [206, 'unreachable']] as const) {
-      expect(await open(internet({ [LINK]: () => new Response('no', { status }) })), String(status)).toEqual(problem(word))
+      expect(await open(internet({ [LINK]: () => new Response('no', { status }) })), String(status)).toEqual(problem(word, status))
     }
     expect(await open(internet({}))).toEqual(problem('unreachable'))
     expect(await open(internet({}, { 'school.example.org': [] }))).toEqual(problem('unreachable'))

@@ -130,6 +130,11 @@ export function dateTile(event: Happening): { day: number, month: string, weekda
 }
 
 /** "Updated 12 minutes ago", and from a day on "Last updated on 26 December". */
+/** What is happening to a calendar that is being updated. */
+export function busyWords({ updated }: Pick<Calendar, 'updated'>): string {
+  return updated === undefined ? 'Adding its events…' : 'Updating…'
+}
+
 export function updatedWords(updated: string | undefined, now: Date): string {
   if (updated === undefined) return 'Not updated yet'
   const at = new Date(updated)

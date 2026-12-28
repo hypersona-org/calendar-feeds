@@ -196,6 +196,88 @@ describe.concurrent.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('on a %s'
     await isSound(shown)
   })
 
+  it('shows a new calendar while its events still come in, and then its events', async () => {
+    const { updated, next, ...fresh } = TRIPS
+    const adding: Calendar = { ...fresh, coming: [], busy: true, written: { done: 20, of: 48 } }
+    const answers: Answers = { 'GET /home': HOME, 'POST /look': { found: FOUND }, 'GET /personas/p1/folders': FOLDERS, 'POST /calendars': { id: TRIPS.id } }
+    const shown = await open(answers)
+    await paste(shown.page, LINK)
+    answers['GET /home'] = { ...HOME, calendars: [adding] }
+    await button(shown.page, 'Add to Personal').click()
+    await shown.page.getByText('We’re adding Family trips to Family').waitFor()
+    await shown.page.getByText(size === 'phone' ? 'Adding its events…' : '48 events').waitFor()
+    const bar = shown.page.getByRole('progressbar', { name: 'Adding the events of Family trips' })
+    expect(await bar.getAttribute('aria-valuenow')).toBe('20')
+    expect(await shown.page.getByText('Nothing planned').count()).toBe(0)
+    await isSound(shown)
+    // The page asks again by itself, and one answer that fails changes nothing.
+    answers['GET /home'] = 500
+    await shown.page.waitForResponse(answer => answer.url().endsWith('/api/home') && answer.status() === 500)
+    expect(await bar.count()).toBe(1)
+    answers['GET /home'] = { ...HOME, calendars: [TRIPS] }
+    await shown.page.getByText('Family trips is in your Family persona').waitFor()
+    expect(await shown.page.getByText('Train to Ghent').filter({ visible: true }).count()).toBeGreaterThan(0)
+    expect(await bar.count()).toBe(0)
+    await isSound(shown)
+  })
+
+  it('shows the days while the calendars load', async () => {
+    const { page, problems } = await open({ 'GET /home': HOME })
+    let go = () => {}
+    const held = new Promise<void>((resolve) => { go = resolve })
+    await page.route('**/api/home', async (route) => {
+      await held
+      await route.fallback()
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await heading(page, size === 'phone' ? 'Coming up' : 'Your coming days').waitFor()
+    await page.getByRole('status').getByText('Loading').waitFor()
+    expect(await page.getByText('Show more days').count()).toBe(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+    expect(problems).toEqual([])
+    go()
+    await heading(page, 'Shared family').waitFor()
+  })
+
+  it('opens a calendar at once with what the overview knows, and the rest when it is there', async () => {
+    const answers: Answers = { 'GET /home': HOME, 'GET /calendars/c1': DETAILS }
+    const shown = await open(answers)
+    const { page } = shown
+    let go = () => {}
+    const held = new Promise<void>((resolve) => { go = resolve })
+    await page.route('**/api/calendars/c1', async (route) => {
+      await held
+      await route.fallback()
+    })
+    await page.getByRole('link', { name: 'Sam’s agenda' }).click()
+    await heading(page, 'Sam’s agenda').waitFor()
+    await page.getByText('Updated 12 minutes ago').waitFor()
+    await page.getByText('Dentist').waitFor()
+    expect(await page.getByText('None yet').count()).toBe(0)
+    await isSound(shown)
+    go()
+    await page.getByText('212 events, updated 12 minutes ago').waitFor()
+    await page.getByText('In the folder Events').waitFor()
+  })
+
+  it('switches at once, and back when that did not work', async () => {
+    const shown = await open({ 'GET /home': HOME, 'GET /calendars/c1': DETAILS }, '/calendars/c1')
+    const { page } = shown
+    let go = () => {}
+    const held = new Promise<void>((resolve) => { go = resolve })
+    await page.route('**/api/calendars/c1', async (route) => {
+      await held
+      await route.fallback()
+    })
+    const toggle = page.getByRole('switch', { name: 'Keep up to date' })
+    await toggle.click()
+    await page.getByText('212 events, paused').waitFor()
+    expect(await toggle.getAttribute('aria-checked')).toBe('false')
+    go()
+    await page.getByRole('alert').getByText('That did not work').waitFor()
+    await page.getByRole('switch', { name: 'Keep up to date', checked: true }).waitFor()
+  })
+
   it('says so when Hypersona can’t save or show events', async () => {
     const unread = { coming: [], next: undefined, unread: true } as const
     const answers: Answers = {

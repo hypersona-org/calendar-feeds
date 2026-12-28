@@ -52,6 +52,12 @@ describe('following a calendar', () => {
     expect(await look('https://10.0.0.1/a.ics')).toEqual({ problem: 'not_public' })
     expect(await look('https://app.hypersona.org/a.ics')).toEqual({ problem: 'not_public' })
     expect(await look('hello')).toMatchObject({ problem: expect.any(String) as string })
+    // The log says why, and never which link it was.
+    expect(world.lines).toMatchObject([
+      ['link.refused', { code: 'not_a_calendar', status: undefined }], ['link.refused', { code: 'gone', status: 404 }],
+      ['link.refused', { code: 'not_public' }], ['link.refused', { code: 'not_public' }], ['link.refused', { code: 'not_a_link' }],
+    ])
+    expect(JSON.stringify(world.lines)).not.toMatch(/example|10\.0|hypersona|hello/u)
   })
 
   it('writes the events to a new folder, and shows them', async () => {
@@ -66,10 +72,71 @@ describe('following a calendar', () => {
     expect(storages.items.get(event['@id'])!.container).toBe(folder!.id)
 
     const [shown] = (await page.home()).calendars
-    expect(shown).toMatchObject({ id, name: 'Running', folder: 'Club', colour: 'pink', source: 'web', site: 'club.example.org', state: 'following', updated: '2027-01-10T12:00:00.000Z' })
+    expect(shown).toMatchObject({ id, name: 'Running', colour: 'pink', source: 'web', site: 'club.example.org', state: 'following', updated: '2027-01-10T12:00:00.000Z' })
+    expect(shown).not.toHaveProperty('busy')
     expect(shown!.coming.map(({ title }) => title)).toEqual(['match', 'dinner'])
     expect(shown!.next).toEqual({ title: 'match', start: '2027-01-12T19:00:00+01:00' })
-    expect(await page.details(id)).toMatchObject({ events: 3, updates: [{ at: '2027-01-10T12:00:00.000Z', added: 3, changed: 0, removed: 0 }] })
+    expect(await page.details(id)).toMatchObject({ folder: 'Club', events: 3, updates: [{ at: '2027-01-10T12:00:00.000Z', added: 3, changed: 0, removed: 0 }] })
+  })
+
+  it('answers while the events of a large calendar still come in, and says so until they are there', async () => {
+    const { storages } = world.hypersona
+    let go = () => {}
+    const held = new Promise<void>(resolve => { go = resolve })
+    const answer = storages.answer.bind(storages)
+    // Every event but the first few waits.
+    let events = 0
+    storages.answer = async (request, storage) => {
+      if (request.headers.has('Idempotency-Key') && request.headers.get('Link')?.includes('#Event') && ++events > 3) await held
+      return answer(request, storage)
+    }
+    world.impatient = true
+    world.web.set(LINK, file(...MANY))
+    const id = await page.add(LINK)
+    await vi.waitFor(async () => expect((await page.home()).calendars[0]?.written?.done).toBe(3))
+    const [shown] = (await page.home()).calendars
+    expect(shown).toMatchObject({ id, state: 'following', busy: true, written: { done: 3, of: 10 }, coming: [] })
+    expect(shown).not.toHaveProperty('updated')
+    expect(await page.details(id)).toMatchObject({ busy: true, folder: 'Club', events: 0, updates: [] })
+    // Should Cloudflare end it, the app comes back for it soon.
+    expect(world.inside.get(`${settings.hypersona}/cid/o/noor`)!.wakes).toBe(world.now.getTime() + 2 * 60_000)
+    go()
+    await vi.waitFor(async () => expect(await page.details(id)).toMatchObject({ events: 10, updates: [{ added: 10 }] }))
+    expect((await page.home()).calendars[0]).not.toHaveProperty('busy')
+    expect(names()).toHaveLength(10)
+  })
+
+  it('goes on with a new calendar whose first update was ended', async () => {
+    const id = await page.add(LINK)
+    // As it is when Cloudflare ends the app before the first event was written.
+    for (const event of world.hypersona.storages.all(family)) world.hypersona.storages.delete(event['@id'])
+    const [calendar] = world.hypersona.storages.calendars(family)
+    world.hypersona.storages.change(calendar!['@id'], { updates: undefined, upcoming: undefined, syncToken: undefined })
+    expect((await page.home()).calendars).toMatchObject([{ id, busy: true }])
+    await world.pass(HOUR + 10 * 60_000)
+    expect(names()).toEqual(['camp', 'dinner', 'match'])
+    expect((await page.home()).calendars[0]).not.toHaveProperty('busy')
+  })
+
+  it('finds the folder of the synced calendars once, and another when the person deleted it', async () => {
+    const { storages } = world.hypersona
+    await page.add(LINK)
+    storages.delete([...storages.items].find(([, { title }]) => title === 'Synced calendars')![0])
+    await page.add(LINK, { name: 'Again' })
+    expect((await page.home()).calendars).toMatchObject([{ name: 'Again' }])
+  })
+
+  it('does not look at every folder to show the calendars', async () => {
+    const { storages } = world.hypersona
+    await page.add(LINK)
+    storages.folder(family, 'Holidays')
+    const asked: string[] = []
+    storages.before = (request) => {
+      asked.push(`${request.method} ${new URL(request.url).pathname}`)
+      return undefined
+    }
+    await page.home()
+    expect(asked.filter(one => one.startsWith('HEAD') || one.endsWith('.meta'))).toEqual([])
   })
 
   it('writes to a folder that is there, and leaves what others put in it alone', async () => {
@@ -832,7 +899,7 @@ describe('the person’s permission', () => {
     expect((await page.ask('DELETE', '/me')).status).toBe(204)
     writes()
     const again = new Page(world, await world.connected(NOOR))
-    expect((await again.home()).calendars).toMatchObject([{ name: 'Club', folder: 'Club', site: 'club.example.org', state: 'following' }])
+    expect((await again.home()).calendars).toMatchObject([{ name: 'Club', site: 'club.example.org', state: 'following' }])
     await world.pass(1_000)
     expect(writes()).toEqual([])
     expect((await again.home()).calendars[0]!.coming).toHaveLength(2)
