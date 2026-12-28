@@ -1,5 +1,5 @@
 /** Reads what the page asks. Anyone who is signed in can send something else, so each part is looked at. */
-import { COLOURS, type Colour, type LookAt, type NewCalendar } from '../shared/api.ts'
+import { COLOURS, type CalendarChange, type Colour, type LookAt, type NewCalendar } from '../shared/api.ts'
 
 type Fields = Record<string, unknown>
 
@@ -18,6 +18,14 @@ export function asNewCalendar(asked: unknown): NewCalendar | undefined {
 export function asFollowing(asked: unknown): boolean | undefined {
   const { following } = fieldsOf(asked)
   return typeof following === 'boolean' ? following : undefined
+}
+
+export function asChange(asked: unknown): CalendarChange | undefined {
+  const { name, colour, folder } = fieldsOf(asked)
+  const into = folderOf(folder)
+  if ((name !== undefined && !isText(name, LONGEST_NAME)) || (colour !== undefined && !isColour(colour)) || (folder !== undefined && !into)) return undefined
+  if (name === undefined && colour === undefined && !into) return undefined
+  return { ...(name === undefined ? {} : { name: name.trim() }), ...(colour === undefined ? {} : { colour }), ...(into ? { folder: into } : {}) }
 }
 
 export function asLink(asked: unknown): string | undefined {

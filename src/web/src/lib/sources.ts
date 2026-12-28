@@ -31,7 +31,7 @@ export const PAGE_INSTEAD = {
 } as const
 
 /** What is wrong with a link, and what the person can do. */
-export const PROBLEMS: Record<LinkProblem, readonly [string, string]> = {
+const PROBLEMS: Record<LinkProblem, readonly [string, string]> = {
   not_a_link: ['That is not a link', 'A calendar’s link starts with https:// or webcal://.'],
   not_public: ['We can’t open this address', 'Only calendars on a public website can be followed.'],
   not_a_calendar: ['There is no calendar behind this link', 'It opens a web page. The right link often ends in .ics.'],
@@ -41,6 +41,13 @@ export const PROBLEMS: Record<LinkProblem, readonly [string, string]> = {
   unreachable: ['We can’t reach this website', 'Check the link, or try again in a few minutes.'],
   too_slow: ['This website takes too long to answer', 'Try again in a few minutes.'],
   too_large: ['This calendar is too large', 'We read calendars of up to 5 MB.'],
+}
+
+/** What is wrong with this link. Only a calendar app has sharing to switch on: any other website just did not let us in. */
+export function problemWords(problem: LinkProblem, link: string): readonly [string, string] {
+  const isApp = /^(?:[a-z]+:\/\/)?(?:[\w-]+\.)*(?:google\.com|icloud\.com|outlook\.(?:live|office|office365)\.com|outlook\.cloud\.microsoft)(?:[/:]|$)/iu.test(link.trim())
+  if (problem === 'not_shared' && !isApp) return ['This website did not let us in', 'Copy the link again and check that it is complete. If it is, the website may not allow apps like ours.']
+  return PROBLEMS[problem]
 }
 
 /** When the mistake is this service's own, and says nothing about the link. */

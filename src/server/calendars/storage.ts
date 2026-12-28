@@ -20,6 +20,12 @@ export class FolderGone extends Error {
   }
 }
 
+/** Nothing, for what is in a folder that is gone. */
+export function emptyWhenGone(error: unknown): [] {
+  if (error instanceof FolderGone) return []
+  throw error
+}
+
 /** How long to wait, in milliseconds. */
 export type Wait = (milliseconds: number) => Promise<void>
 
@@ -159,6 +165,33 @@ export class PersonaStorage {
       await events.update(entity, { ...event, ...(attendee ? { attendee } : {}), ...(organizer ? { organizer } : {}) })
       return true
     }) ?? false
+  }
+
+  /**
+   * Writes an event in another folder and deletes it where it was, with everything that is in it. Answers with the new
+   * one, or with undefined when it was deleted or taken out of its calendar in the meantime.
+   */
+  async moveEvent(event: Entity<EventData>, folder: string): Promise<Entity<EventData> | undefined> {
+    const events = await this.#events()
+    let one: Entity<EventData> | undefined = event
+    for (let tries = 1; one && one.data.calendar === event.data.calendar; tries++) {
+      const { data, rest } = one
+      const idempotencyKey = randomUUID()
+      const moved = await this.#inside(folder, into => this.#patiently(() => into.create(data, { idempotencyKey, ...(rest ? { rest } : {}) })))
+      const old = one
+      try {
+        await this.#patiently(() => events.remove(old))
+        return moved
+      }
+      catch (error) {
+        const isChanged = error instanceof LwsError && error.status === 412 && tries < TRIES
+        if (!isChanged && !isGone(error)) throw error
+        // Someone changed or deleted it since it was read, so the new one is not what it is now.
+        await events.remove(moved)
+        one = await this.#read(events, event.resource)
+      }
+    }
+    return undefined
   }
 
   /** Makes an event belong to a calendar. */

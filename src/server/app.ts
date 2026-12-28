@@ -11,7 +11,7 @@ import { visitorOf } from './auth/visitor.ts'
 import type { Log } from './log.ts'
 import type { Person } from './person/person.ts'
 import type { Settings } from './settings.ts'
-import { asFollowing, asLink, asLookAt, asNewCalendar } from './asked.ts'
+import { asChange, asFollowing, asLink, asLookAt, asNewCalendar } from './asked.ts'
 
 /** What the server needs from the place it runs. */
 export interface Surroundings {
@@ -175,8 +175,13 @@ export function createApp({ settings, page, person, mayTry, from, fetch, log, no
 
   app.patch('/api/calendars/:id', async (c) => {
     const [who, since] = asking(c)
-    const following = asFollowing(await bodyOf(c))
-    return following === undefined ? wrong(c) : answer(c, await who.follow(since, c.req.param('id'), following))
+    const asked = await bodyOf(c)
+    const following = asFollowing(asked)
+    if (following !== undefined) return answer(c, await who.follow(since, c.req.param('id'), following))
+    const change = asChange(asked)
+    if (!change) return wrong(c)
+    const changed = await who.change(since, c.req.param('id'), change)
+    return typeof changed === 'object' ? c.json({ error: changed.refused }, 409) : answer(c, changed)
   })
 
   app.post('/api/calendars/:id/update', async (c) => {

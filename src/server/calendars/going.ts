@@ -122,7 +122,46 @@ export interface Note {
 }
 
 /** Stands in the place of a sync token once the person removes a calendar with its events, until all of them are gone. */
-export const REMOVING = 'removing'
+const REMOVING = 'removing'
+/** Stands there with the folders the events come from, while they move to the calendar's own folder. */
+const MOVING = 'moving'
+/** Folders that events are looked for in. Another app can have written any number. */
+const MOST_FOLDERS = 20
+
+type Doing = Pick<SyncedCalendarData, 'folder' | 'syncToken'>
+
+/** Whether the person removes this calendar with its events. */
+export function isRemoving({ syncToken }: Pick<SyncedCalendarData, 'syncToken'>): boolean {
+  return syncToken === REMOVING || parsed(syncToken)[0] === REMOVING
+}
+
+/** The folders its events still have to come from, and the sync token from before, or undefined when they don't move. */
+export function movingOf({ syncToken }: Pick<SyncedCalendarData, 'syncToken'>): { from: string[], token: string | undefined } | undefined {
+  const [what, , token] = parsed(syncToken)
+  return what === MOVING ? { from: foldersOf(syncToken), token: typeof token === 'string' ? token : undefined } : undefined
+}
+
+/** Every folder that can have events of the calendar. */
+export function placesOf({ folder, syncToken }: Doing): string[] {
+  return [folder, ...foldersOf(syncToken).filter(one => one !== folder)]
+}
+
+/** The sync token of a calendar whose events move to another folder from now on. They may still have been moving to this one. */
+export function movingTo(folder: string, data: Doing): string {
+  const moving = movingOf(data)
+  return JSON.stringify([MOVING, placesOf(data).filter(one => one !== folder), (moving ? moving.token : data.syncToken) ?? null])
+}
+
+/** The sync token of a calendar that is removed with its events. */
+export function removingFrom(data: Doing): string {
+  const [, ...others] = placesOf(data)
+  return others.length === 0 ? REMOVING : JSON.stringify([REMOVING, others])
+}
+
+function foldersOf(syncToken: string | undefined): string[] {
+  const [what, folders] = parsed(syncToken)
+  return (what === MOVING || what === REMOVING) && Array.isArray(folders) ? folders.filter(one => typeof one === 'string').slice(0, MOST_FOLDERS) : []
+}
 
 export function tokenOf(link: string, { digest, at, doubtful, version }: Note): string {
   return JSON.stringify([hash(link), digest, at, doubtful ?? null, version?.host ?? null, version?.tag ?? null])

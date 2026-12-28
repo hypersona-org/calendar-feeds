@@ -13,7 +13,7 @@ import { openLink, type Internet, type Version } from '../link/open.ts'
 import { OWN_DOMAINS } from '../link/source.ts'
 import { keptOf, PATIENCE, planUpdate, printOf } from '../update/plan.ts'
 import { DAY, upcomingOf } from './agenda.ts'
-import { failureOf, hash, historyOf, isSame, noteOf, REMOVING, tokenOf, totalOf, withFailure, withSuccess, zoneOf, type Note } from './going.ts'
+import { failureOf, hash, historyOf, isRemoving, isSame, movingOf, noteOf, tokenOf, totalOf, withFailure, withSuccess, zoneOf, type Note } from './going.ts'
 import { parallel } from './parallel.ts'
 import { dataOf, eventOf, type PersonaStorage, type SyncedCalendar } from './storage.ts'
 
@@ -80,7 +80,7 @@ export async function update({ resource, data }: SyncedCalendar, storage: Person
   if (stopped()) return
   const next: Note = plan.doubtful ? { digest: digestOf(read.reading), at: now(), doubtful: doubtful || now() } : { digest: digestOf(read.reading), at: now(), version }
   const isNews = failure !== undefined || historyOf(data, now()).length === 0 || told.added + told.changed + told.removed > 0
-  await storage.changeCalendar(resource, latest => latest.syncToken === REMOVING ? {} : ({
+  await storage.changeCalendar(resource, latest => isRemoving(latest) || movingOf(latest) ? {} : ({
     syncToken: tokenOf(data.link, next),
     upcoming: upcomingOf([...held.values()], now(), timeZone).map(one => one.resource),
     ...(isNews ? { updates: withSuccess(latest, now(), { ...told, total: held.size }) } : {}),

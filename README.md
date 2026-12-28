@@ -53,6 +53,7 @@ Each calendar is a document of the kind `SyncedCalendar`, which other apps can r
 - Of each calendar the first 2,000 events count, from one year back.
 - The website has the last word on its events: a change someone makes to one in Hypersona, or an event they delete, comes back with the calendar's next change. An event that the person or another app took out of its synced calendar is left alone, and so are the people who were added to one.
 - Deleting the folder in Hypersona pauses its calendar. Resuming makes a new folder.
+- A calendar's name, colour and folder can be changed. Hypersona can't move a document, so for another folder each event is written there and then deleted from the old one, and gets a new address. Until all of them are there `syncToken` holds the folders they come from, so a move that is broken off goes on with the next update.
 - Following a calendar again takes over the events that stayed.
 - Without the person's permission no website is asked anything, and Hypersona only once a day whether the app may work again. The page can't show that persona's calendars then. After 30 days without it the persona is removed here, and with the last persona the whole database.
 
