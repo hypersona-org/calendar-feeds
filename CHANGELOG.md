@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1](https://github.com/hypersona-org/calendar-feeds/compare/v0.1.0...v0.1.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* say that Calendar Feeds isn't open yet when Hypersona can't connect it ([#15](https://github.com/hypersona-org/calendar-feeds/issues/15)) ([f51d5c9](https://github.com/hypersona-org/calendar-feeds/commit/f51d5c9ae742d36e6b577115f5bc9e12dae6a99f))
+* show Hypersona who registered Calendar Feeds ([#13](https://github.com/hypersona-org/calendar-feeds/issues/13)) ([73d7fa1](https://github.com/hypersona-org/calendar-feeds/commit/73d7fa1dcb7d1ec629c94cb62d3acb0edc011427))
+
 ## 0.1.0 (2026-12-28)
 
 
