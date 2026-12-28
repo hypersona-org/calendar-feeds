@@ -8,6 +8,8 @@ export const EVENTS = {
   'connect.not_finished': 'warn',
   'request.failed': 'error',
   'update.failed': 'warn',
+  // Someone gave a link that can't be followed. Nothing is wrong here.
+  'link.refused': 'info',
 } as const
 
 export type Log = (event: keyof typeof EVENTS, error: unknown) => void

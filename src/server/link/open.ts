@@ -23,7 +23,8 @@ export type Opened =
   | { state: 'read', text: string, version: Version | undefined }
   /** Nothing changed since the version that was read before. */
   | { state: 'unchanged' }
-  | { state: 'failed', problem: LinkProblem }
+  /** With what the website answered, when it did. */
+  | { state: 'failed', problem: LinkProblem, status?: number }
 
 export interface Internet {
   fetch: (url: string, options: RequestInit) => Promise<Response>
@@ -47,11 +48,13 @@ export interface Opening {
 /** What ends the opening of a link. */
 class Stop extends Error {
   readonly problem: LinkProblem
+  readonly status: number | undefined
 
-  constructor(problem: LinkProblem) {
+  constructor(problem: LinkProblem, status?: number) {
     super(problem)
     this.name = 'Stop'
     this.problem = problem
+    this.status = status
   }
 }
 
@@ -67,7 +70,8 @@ export async function openLink(link: string, opening: Opening): Promise<Opened> 
     return await Promise.race([follow(link, opening, ending.signal), tooSlow])
   }
   catch (error) {
-    return { state: 'failed', problem: error instanceof Stop ? error.problem : 'unreachable' }
+    const { problem, status } = error instanceof Stop ? error : new Stop('unreachable')
+    return { state: 'failed', problem, ...(status === undefined ? {} : { status }) }
   }
   finally {
     clearTimeout(timer)
@@ -97,7 +101,7 @@ async function follow(link: string, opening: Opening, signal: AbortSignal): Prom
     if (answer.status === 200) return { state: 'read', text: await textOf(answer, limits.bytes), version: versionOf(answer, url.host) }
 
     await answer.body?.cancel()
-    if (![301, 302, 303, 307, 308].includes(answer.status)) throw new Stop(problemOf(answer.status))
+    if (![301, 302, 303, 307, 308].includes(answer.status)) throw new Stop(problemOf(answer.status), answer.status)
     url = next(answer.headers.get('Location'), url, ownDomains)
   }
   throw new Stop('unreachable')

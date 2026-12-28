@@ -9,7 +9,7 @@ export function exampleCalendars(now: Date): Calendar[] {
     return { title, start: start.toISOString() }
   }
   const whole = (day: number, days: number, title: string): Happening => ({ title, start: written(dayOf(now, day)), end: written(dayOf(now, day + days)), allDay: true })
-  const calendar = (colour: Colour, coming: Happening[]): Calendar => ({ id: colour, name: '', persona: '', folder: '', colour, source: 'web', site: '', state: 'following', coming })
+  const calendar = (colour: Colour, coming: Happening[]): Calendar => ({ id: colour, name: '', persona: '', colour, source: 'web', site: '', state: 'following', coming })
   return [
     calendar('blue', [at(1, 9.5, 'Dentist'), at(2, 12.5, 'Lunch with Noor'), at(3, 11, 'Call the bank')]),
     calendar('orange', [at(0, 10, 'Long run'), at(2, 19, 'Interval training'), at(4, 16, 'Trail run')]),

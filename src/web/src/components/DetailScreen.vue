@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { ArrowLeft, ArrowUpRight, LockKeyhole, RefreshCw } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
-import type { CalendarDetails, LinkProblem, Persona } from '../../../shared/api.ts'
+import type { Calendar, CalendarDetails, LinkProblem, Persona } from '../../../shared/api.ts'
 import { api, isOver } from '../lib/api.ts'
-import { dateTile, isComing, lastUpdatedWords, many, momentWords, timeWords, updatedWords } from '../lib/days.ts'
+import { busyWords, dateTile, isComing, lastUpdatedWords, many, momentWords, timeWords, updatedWords } from '../lib/days.ts'
+import { askWhile } from '../lib/screen.ts'
 import { PAGE_INSTEAD, pageInstead, placeOf, PROBLEMS, updateWords } from '../lib/sources.ts'
 import NoticeBar from './NoticeBar.vue'
 import PasteField from './PasteField.vue'
@@ -12,11 +13,13 @@ import RemoveDialog from './RemoveDialog.vue'
 import SourceMark from './SourceMark.vue'
 import SwitchButton from './SwitchButton.vue'
 
-const props = defineProps<{ id: string, personas: Persona[], now: Date }>()
+const props = defineProps<{ id: string, known?: Calendar | undefined, personas: Persona[], now: Date }>()
 /** `changed` asks for the overview to be read again. */
 const emit = defineEmits<{ back: [], changed: [], removed: [], failed: [error: unknown] }>()
 
-const calendar = ref<CalendarDetails>()
+const details = ref<CalendarDetails>()
+/** What the person switched the updates to, until that is done. */
+const wanted = ref<boolean>()
 const updating = ref(false)
 const removing = ref(false)
 const replacing = ref(false)
@@ -26,6 +29,11 @@ const problem = ref<LinkProblem>()
 /** The last thing the person asked for did not work. */
 const failed = ref(false)
 
+/** What the overview knows shows at once. The rest follows. */
+const calendar = computed((): Calendar & Partial<CalendarDetails> | undefined => {
+  const one = details.value ?? props.known
+  return one && wanted.value !== undefined && one.state !== 'needs_link' ? { ...one, ...(wanted.value ? { state: 'following', busy: true } : { state: 'paused' }) } : one
+})
 const persona = computed(() => props.personas.find(({ id }) => id === calendar.value?.persona)?.name ?? '')
 const broken = computed(() => calendar.value?.state === 'needs_link')
 const place = computed(() => calendar.value ? placeOf(calendar.value.source, calendar.value.site) : '')
@@ -33,12 +41,12 @@ const status = computed(() => {
   if (!calendar.value) return ''
   const { state, events, updated } = calendar.value
   if (broken.value) return lastUpdatedWords(updated)
-  const when = state === 'paused' ? 'Paused' : updatedWords(updated, props.now)
-  return `${many(events, 'event')}, ${when.charAt(0).toLowerCase()}${when.slice(1)}`
+  const when = state === 'paused' ? 'Paused' : calendar.value.busy ? busyWords(calendar.value) : updatedWords(updated, props.now)
+  return events === undefined || !updated ? when : `${many(events, 'event')}, ${when.charAt(0).toLowerCase()}${when.slice(1)}`
 })
 /** Whether the website said itself that the calendar is not there any more. */
 const gone = computed(() => {
-  const [latest] = calendar.value?.updates ?? []
+  const [latest] = details.value?.updates ?? []
   return latest !== undefined && 'problem' in latest && latest.problem === 'gone'
 })
 const next = computed(() => {
@@ -52,15 +60,27 @@ const wrong = computed((): readonly [string, string] | undefined => {
 })
 const following = computed({
   get: () => calendar.value?.state !== 'paused',
-  set: on => void change(() => api.follow(props.id, on)),
+  set: async (on) => {
+    wanted.value = on
+    await change(() => api.follow(props.id, on))
+    if (wanted.value === on) wanted.value = undefined
+  },
 })
 
 watch(() => props.id, load, { immediate: true })
 watch(link, () => { problem.value = undefined })
 
+// When this goes wrong what is there stays as it is.
+askWhile(() => details.value?.busy === true, async () => {
+  const now = await api.details(props.id).catch(() => undefined)
+  if (!now) return
+  details.value = now
+  if (!now.busy) emit('changed')
+})
+
 async function load(): Promise<void> {
   try {
-    calendar.value = await api.details(props.id)
+    details.value = await api.details(props.id)
   }
   catch (error) {
     emit('failed', error)
@@ -110,7 +130,7 @@ async function replace(text: string): Promise<void> {
           <h1 class="mt-[18px]">{{ calendar.name }}</h1>
           <div class="mt-[7px] font-[550]">{{ status }}</div>
         </div>
-        <button v-if="calendar.state === 'following'" type="button" class="btn bg-white" :disabled="updating" @click="updateNow"><RefreshCw :class="updating ? 'motion-safe:animate-spin' : ''" />{{ updating ? 'Updating…' : 'Update now' }}</button>
+        <button v-if="calendar.state === 'following'" type="button" class="btn bg-white" :disabled="updating || calendar.busy" @click="updateNow"><RefreshCw :class="updating || calendar.busy ? 'motion-safe:animate-spin' : ''" />{{ updating || calendar.busy ? 'Updating…' : 'Update now' }}</button>
       </div>
 
       <p v-if="failed" class="mx-1 mt-4 font-[550] text-bad" role="alert">That did not work. Try again in a moment.</p>
@@ -130,7 +150,7 @@ async function replace(text: string): Promise<void> {
             <div class="w-[52px] text-sm font-semibold text-muted">{{ dateTile(event).weekday }}<div class="number text-[28px] text-ink">{{ dateTile(event).day }}</div></div>
             <div class="grid min-w-0 flex-1 content-center"><div class="event" :class="calendar.colour"><time v-if="!event.allDay">{{ timeWords(event) }}</time>{{ event.title }}</div></div>
           </div>
-          <p v-if="next.length === 0" class="pb-3 text-muted">{{ calendar.unread ? 'We can’t show the events right now.' : 'Nothing planned.' }}</p>
+          <p v-if="next.length === 0" class="pb-3 text-muted">{{ calendar.busy && !calendar.updated ? busyWords(calendar) : calendar.unread ? 'We can’t show the events right now.' : 'Nothing planned.' }}</p>
         </section>
 
         <div class="grid grid-cols-[minmax(0,1fr)] gap-4 sm:gap-[22px]">
@@ -141,7 +161,7 @@ async function replace(text: string): Promise<void> {
             </div>
             <div>
               <PersonaMark :name="persona" />
-              <div class="min-w-0 flex-1"><b class="font-bold">{{ persona }}</b><div class="truncate text-sm text-muted">In the folder {{ calendar.folder }}</div></div>
+              <div class="min-w-0 flex-1"><b class="font-bold">{{ persona }}</b><div class="truncate text-sm text-muted">{{ calendar.folder === undefined ? '\u00a0' : `In the folder ${calendar.folder}` }}</div></div>
               <a v-if="calendar.open" :href="calendar.open" class="font-[650] text-go">Open</a>
             </div>
             <div v-if="!broken">
@@ -152,8 +172,8 @@ async function replace(text: string): Promise<void> {
           </section>
           <section class="card px-[22px] py-5">
             <h3 class="mb-3">Updates</h3>
-            <div v-for="update in calendar.updates.slice(0, 3)" :key="update.at" class="flex gap-3 py-1.5"><span class="flex-1 text-muted">{{ momentWords(update.at, now) }}</span><span class="text-right font-[650]">{{ updateWords(update) }}</span></div>
-            <p v-if="calendar.updates.length === 0" class="text-muted">None yet.</p>
+            <div v-for="update in calendar.updates?.slice(0, 3)" :key="update.at" class="flex gap-3 py-1.5"><span class="flex-1 text-muted">{{ momentWords(update.at, now) }}</span><span class="text-right font-[650]">{{ updateWords(update) }}</span></div>
+            <p v-if="calendar.updates?.length === 0" class="text-muted">None yet.</p>
           </section>
         </div>
       </div>
@@ -162,7 +182,7 @@ async function replace(text: string): Promise<void> {
         <span class="flex-1 text-sm text-muted">To change an event, change it {{ calendar.source === 'web' ? `at ${place}` : `in ${place}` }}. It follows here within the hour.</span>
         <button type="button" class="font-bold text-bad" @click="removing = true">Remove this calendar</button>
       </div>
-      <RemoveDialog v-if="removing" :calendar="calendar" :persona="persona" @close="removing = false" @removed="emit('removed')" @failed="emit('failed', $event)" />
+      <RemoveDialog v-if="removing && details" :calendar="details" :persona="persona" @close="removing = false" @removed="emit('removed')" @failed="emit('failed', $event)" />
     </template>
   </main>
 </template>

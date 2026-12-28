@@ -8,10 +8,11 @@ import DetailScreen from './components/DetailScreen.vue'
 import EmptyScreen from './components/EmptyScreen.vue'
 import HomeScreen from './components/HomeScreen.vue'
 import LandingScreen from './components/LandingScreen.vue'
+import LoadingScreen from './components/LoadingScreen.vue'
 import NoticeBar from './components/NoticeBar.vue'
 import { api, NotFound, SignedOut } from './lib/api.ts'
 import { SOURCES } from './lib/sources.ts'
-import { useNow } from './lib/screen.ts'
+import { askWhile, useNow } from './lib/screen.ts'
 
 const NOT_CONNECTED = new Map([
   ['failed', { title: 'That did not work', text: 'Try again in a moment.' }],
@@ -33,15 +34,33 @@ const missed = ref(outcome)
 const open = computed(() => /^\/calendars\/([^/]+)$/u.exec(path.value)?.[1])
 const connected = computed(() => home.value?.personas.filter(persona => persona.connected) ?? [])
 
+/** Counts what was asked for the overview, so that an answer which comes late does not take the place of a newer one. */
+let asked = 0
+let shown = 0
+
+async function read(): Promise<void> {
+  const mine = ++asked
+  const answer = await api.home()
+  if (mine < shown) return
+  shown = mine
+  home.value = answer
+}
+
 async function load(): Promise<void> {
   try {
-    home.value = await api.home()
+    await read()
     state.value = 'ready'
   }
   catch (error) {
     state.value = error instanceof SignedOut ? 'signed_out' : 'failed'
   }
 }
+
+// Someone may be looking at what is there, so when this goes wrong it stays as it is.
+askWhile(
+  () => state.value === 'ready' && !open.value && home.value!.calendars.some(({ busy }) => busy),
+  () => read().catch((error: unknown) => { if (error instanceof SignedOut) state.value = 'signed_out' }),
+)
 
 function failed(error: unknown): void {
   adding.value = undefined
@@ -72,6 +91,9 @@ async function wasRemoved(): Promise<void> {
 }
 
 async function resume(id: string): Promise<void> {
+  // It shows at once. What was asked before this says nothing about it.
+  shown = ++asked
+  home.value = { ...home.value!, calendars: home.value!.calendars.map(one => one.id === id ? { ...one, state: 'following', busy: true } : one) }
   try {
     await api.follow(id, true)
     await load()
@@ -123,10 +145,11 @@ onScopeDispose(() => removeEventListener('popstate', moved))
       <button type="button" class="btn btn-main" @click="load">Try again</button>
     </div>
     <template v-else-if="home">
-      <DetailScreen v-if="open" :id="open" :key="open" :personas="home.personas" :now="now" @back="go('/')" @changed="load" @removed="wasRemoved" @failed="failed" />
+      <DetailScreen v-if="open" :id="open" :key="open" :known="home.calendars.find(({ id }) => id === open)" :personas="home.personas" :now="now" @back="go('/')" @changed="load" @removed="wasRemoved" @failed="failed" />
       <EmptyScreen v-else-if="home.calendars.length === 0 && connected.length > 0 && !home.personas.some(({ id }) => id === missed)" :now="now" @add="adding = $event" />
       <HomeScreen v-else :home="home" :now="now" :added="added" :missed="missed" @add="adding = {}" @open="go(`/calendars/${$event}`)" @resume="resume" />
     </template>
+    <LoadingScreen v-else-if="!open" :now="now" />
     <span v-else class="sr-only" role="status">Loading</span>
     <span class="flex-1" />
     <AppFoot />

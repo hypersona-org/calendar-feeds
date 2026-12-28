@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { CalendarDetails, Home, NewCalendar } from '../src/shared/api.ts'
 import { createApp } from '../src/server/app.ts'
 import { Hypersona } from '../src/server/auth/hypersona.ts'
-import { Calendars } from '../src/server/calendars/calendars.ts'
+import { Calendars, LONGEST_WAIT } from '../src/server/calendars/calendars.ts'
 import type { Person } from '../src/server/person/person.ts'
 import { PersonStore, type Sql } from '../src/server/person/store.ts'
 import type { Settings } from '../src/server/settings.ts'
@@ -29,6 +29,8 @@ export class World {
   readonly tries: string[] = []
   full = false
   countingFails = false
+  /** Whether nobody waits for an update that takes long. */
+  impatient = false
   /** What each website answers, by address. A number is a status without anything else. */
   readonly web = new Map<string, string | number | ((options: RequestInit) => Response)>()
   /** Where every website of this world is. */
@@ -107,7 +109,7 @@ export class World {
       log: (...line) => void this.lines.push(line),
       now: () => this.now.getTime(),
       // Nobody waits long in a test. Who waits for an update waits until it is done.
-      wait: milliseconds => milliseconds < 10_000 ? Promise.resolve() : new Promise(() => {}),
+      wait: milliseconds => milliseconds === LONGEST_WAIT && !this.impatient ? new Promise(() => {}) : Promise.resolve(),
       wake: (at) => { inside.wakes = at },
     })
     const later = <T>(work: () => T) => new Promise<T>(resolve => resolve(work()))

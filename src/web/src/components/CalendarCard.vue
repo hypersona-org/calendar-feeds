@@ -2,14 +2,21 @@
 import { ChevronRight } from '@lucide/vue'
 import { computed } from 'vue'
 import type { Calendar } from '../../../shared/api.ts'
-import { busyDays, lastUpdatedWords, updatedWords, whenWords } from '../lib/days.ts'
+import { busyDays, busyWords, lastUpdatedWords, many, updatedWords, whenWords } from '../lib/days.ts'
+import { usePhone } from '../lib/screen.ts'
+import ProgressBar from './ProgressBar.vue'
 import SourceMark from './SourceMark.vue'
 
 const props = defineProps<{ calendar: Calendar, now: Date, added?: boolean }>()
 const emit = defineEmits<{ open: [], resume: [] }>()
 
 const busy = computed(() => busyDays(props.calendar.coming, props.now))
+const phone = usePhone()
+/** Its first events are still to come. */
+const filling = computed(() => props.calendar.busy && props.calendar.updated === undefined)
 const status = computed(() => {
+  if (filling.value && !phone.value && props.calendar.written) return many(props.calendar.written.of, 'event')
+  if (props.calendar.busy) return busyWords(props.calendar)
   if (props.added) return 'Added just now'
   if (props.calendar.state === 'paused') return 'Paused'
   if (props.calendar.state === 'needs_link') return lastUpdatedWords(props.calendar.updated)
@@ -37,6 +44,12 @@ const status = computed(() => {
     <div v-if="calendar.state === 'paused'" class="mt-auto pt-[18px] max-sm:hidden">
       <button type="button" class="btn btn-quiet relative z-1 h-10" @click="emit('resume')">Resume</button>
     </div>
+    <template v-else-if="filling">
+      <div class="mt-auto max-sm:mt-[13px] max-sm:rounded-[14px] max-sm:bg-white/60 max-sm:p-[13px] sm:pt-[18px]">
+        <div class="mb-[9px] text-sm opacity-85 max-sm:hidden">Adding its events</div>
+        <ProgressBar v-bind="calendar.written ?? { done: 0, of: 1 }" :label="`Adding the events of ${calendar.name}`" />
+      </div>
+    </template>
     <template v-else>
       <div class="mt-auto hidden items-end gap-3.5 pt-[18px] sm:flex">
         <div class="min-w-0 flex-1">
