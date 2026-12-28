@@ -13,7 +13,11 @@ export async function move({ resource, data }: SyncedCalendar, storage: PersonaS
   if (!moving) return
   const own = async (folder: string) => (await storage.events(folder)).filter(one => one.data.calendar === resource)
   const there = await own(data.folder)
-  const left = (await Promise.all(moving.from.map(folder => own(folder).catch(emptyWhenGone)))).flat()
+  let isWhole = true
+  const left = (await Promise.all(moving.from.map(folder => own(folder).catch((error: unknown) => {
+    isWhole = false
+    return emptyWhenGone(error)
+  })))).flat()
   const known = new Set(there.map(one => nameOf(one.data)))
   await parallel(left, async (one) => {
     if (stopped()) return
@@ -25,8 +29,10 @@ export async function move({ resource, data }: SyncedCalendar, storage: PersonaS
   })
   if (stopped()) return
   const upcoming = upcomingOf(there.map(one => ({ resource: one.resource, event: eventOf(one.data) })), now(), zoneOf(data)).map(one => one.resource)
+  // What was in a folder that is gone has to come from the link again, so what was noted about that no longer counts.
+  const syncToken = isWhole ? moving.token : undefined
   // Unless the person chose yet another folder by now, or removes the calendar.
-  await storage.changeCalendar(resource, latest => latest.syncToken === data.syncToken ? { syncToken: moving.token, upcoming } : {})
+  await storage.changeCalendar(resource, latest => latest.syncToken === data.syncToken ? { syncToken, upcoming } : {})
 }
 
 /** Always with its start: two events with one UID must not be taken for one that was moved already. */

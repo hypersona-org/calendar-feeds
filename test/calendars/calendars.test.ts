@@ -786,6 +786,61 @@ describe('what the person changes', () => {
     expect(world.lines).toEqual([])
   })
 
+  it.each(['move', 'update', 'remove'] as const)('goes on when another app deletes an event while the folder is read (%s)', async (what) => {
+    const id = await page.add(LINK)
+    const { storages } = world.hypersona
+    const [old] = storages.folders(family)
+    const dinner = storages.all(family).find(({ summary }) => summary === 'dinner')!['@id']
+    // It is in the list of the folder, and gone when it is read.
+    storages.before = ({ method, url }) => {
+      if (method === 'GET' && url === dinner) storages.delete(dinner)
+      return undefined
+    }
+    if (what === 'move') {
+      const holidays = storages.folder(family, 'Holidays')
+      await page.ask('PATCH', `/calendars/${id}`, { folder: { id: holidays } })
+      expect(inside(old!.id)).toEqual([])
+      expect(inside(holidays)).toEqual(['camp', 'match'])
+    }
+    else if (what === 'update') {
+      world.web.set(LINK, file(...NEXT, 'party 2027-01-30T20:00'))
+      await world.pass(1.2 * HOUR)
+      expect((await page.home()).calendars[0]).toMatchObject({ state: 'following' })
+      expect(names()).toEqual(['camp', 'dinner', 'match', 'party'])
+    }
+    else {
+      await page.ask('DELETE', `/calendars/${id}?events=delete`)
+      expect(names()).toEqual([])
+      expect(storages.calendars(family)).toEqual([])
+    }
+    expect(world.lines).toEqual([])
+  })
+
+  it('has the events come from the link again when the old folder is gone', async () => {
+    const id = await page.add(LINK)
+    const { storages } = world.hypersona
+    storages.delete(storages.folders(family)[0]!.id)
+    const holidays = storages.folder(family, 'Holidays')
+    await page.ask('PATCH', `/calendars/${id}`, { folder: { id: holidays } })
+    expect(inside(holidays)).toEqual(['camp', 'dinner', 'match'])
+    expect(await page.details(id)).toMatchObject({ events: 3, state: 'following' })
+  })
+
+  it('looks after a move soon when the app ends right after the person asked for it', async () => {
+    const id = await page.add(LINK)
+    const { storages } = world.hypersona
+    await page.ask('PATCH', `/calendars/${id}`, { following: false })
+    await world.pass(2 * HOUR)
+    const holidays = storages.folder(family, 'Holidays')
+    let wakes: number | undefined
+    storages.before = ({ method, url }) => {
+      if (method === 'PUT' && url === storages.calendars(family)[0]!['@id']) wakes ??= [...world.inside.values()][0]!.wakes
+      return undefined
+    }
+    await page.ask('PATCH', `/calendars/${id}`, { folder: { id: holidays } })
+    expect(wakes! - world.now.getTime()).toBeLessThanOrEqual(HOUR / 30)
+  })
+
   it('goes on deleting events when that was broken off', async () => {
     const { storages } = world.hypersona
     const id = await page.add(LINK)

@@ -199,7 +199,12 @@ export class Calendars {
       if (folder && 'id' in folder && folder.id !== data.folder && !(await storage.offers(folder.id) && await storage.hasFolder(folder.id))) return { refused: 'no_folder' }
       const into = folder === undefined ? data.folder : 'id' in folder ? folder.id : await storage.addFolder(folder.name)
       const moves = into !== data.folder
-      if (moves) this.#halt(id)
+      if (moves) {
+        this.#halt(id)
+        // Noted first: a persona with only paused calendars is not looked at for a day, and the app may be ended right after this.
+        people.sooner(persona.id, now() + LOOK_AFTER)
+        this.plan()
+      }
       const changed = await storage.changeCalendar(resource, latest => ({
         ...(name === undefined ? {} : { name }),
         ...(colour === undefined ? {} : { color: colour }),
@@ -209,10 +214,6 @@ export class Calendars {
       if (!moves) return 'done'
       // An update follows the move. Whoever did this very often has the events moved with the next round.
       if (people.mayOpen(now(), MOST_OPENED)) await this.#instead(place)
-      else {
-        people.sooner(persona.id, now() + MINUTE)
-        this.plan()
-      }
       return 'done'
     })
   }
