@@ -3,13 +3,12 @@
  * write there too, so an address in a document can lead anywhere. Nothing outside this storage is ever asked for.
  */
 import { randomUUID } from 'node:crypto'
-import { createClient, LwsError, ShapeMismatchError, type Client, type Collection, type Entity } from '@hypersona-org/sdk'
+import { createClient, LwsError, type Client, type Collection, type Entity } from '@hypersona-org/sdk'
 import type { TokenSource } from '@hypersona-org/sdk/oauth'
 import type { Folder } from '../../shared/api.ts'
 import { keyOf } from '../calendar/names.ts'
 import type { CalendarEvent } from '../calendar/read.ts'
 import { EVENT, SYNCED_CALENDAR, type EventData, type SyncedCalendarData } from './kinds.ts'
-import { parallel } from './parallel.ts'
 
 export type SyncedCalendar = Entity<SyncedCalendarData>
 
@@ -146,11 +145,7 @@ export class PersonaStorage {
    * read: only a folder that can't be listed is gone.
    */
   async events(folder: string): Promise<Entity<EventData>[]> {
-    const pages = await this.#inside(folder, () => this.#client.lws.list(folder))
-    const documents = pages.flatMap(({ items }) => items).filter(({ type }) => !type.includes('Container'))
-    const events = await this.#events()
-    const found = await parallel(documents, ({ id }) => this.#read(events, id).catch(nothingWhenOther))
-    return found.filter(event => event !== undefined)
+    return this.#inside(folder, events => events.list())
   }
 
   async event(resource: string): Promise<EventData | undefined> {
@@ -301,12 +296,6 @@ export class PersonaStorage {
 /** Whether a document is not there. A refusal is a 404 too, and then it has a code. */
 function isGone(error: unknown): boolean {
   return error instanceof LwsError && (error.status === 404 || error.status === 410) && error.code === undefined
-}
-
-/** Nothing, for a document of another kind and for one that can't be read as any. */
-function nothingWhenOther(error: unknown): undefined {
-  if (error instanceof ShapeMismatchError && (error.code === 'not-this-shape' || error.code === 'unreadable')) return undefined
-  throw error
 }
 
 /** An event as it is kept in Hypersona. */
