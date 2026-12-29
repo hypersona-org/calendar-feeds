@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Hypersona } from '../../src/server/auth/hypersona.ts'
+import { EVENT, SYNCED_CALENDAR } from '../../src/server/calendars/kinds.ts'
 import { HOLIDAYS_LINK } from '../../src/shared/api.ts'
 import type { Browser } from '../browser.ts'
 import { DAY, file, HOUR, NOOR, NOOR_AT_WORK, Page, SAM, settings, World } from '../world.ts'
@@ -170,12 +171,12 @@ describe('following a calendar', () => {
     }
     await page.home()
     expect(asked.filter(one => one.startsWith('HEAD') || one.endsWith('.meta'))).toEqual([])
-    // Also when the app was asleep, it asks once where everything is, for each of the two kinds.
+    // Also when the app was asleep, it asks once where everything is.
     world.inside.clear()
     asked.length = 0
     const again = new Page(world, await world.connected(NOOR))
     expect((await again.home()).calendars[0]!.coming).toHaveLength(2)
-    expect(asked.filter(one => one.endsWith('/storage'))).toHaveLength(2)
+    expect(asked.filter(one => one.endsWith('/storage'))).toHaveLength(1)
   })
 
   it('writes to a folder that is there, and leaves what others put in it alone', async () => {
@@ -633,6 +634,21 @@ describe('what the person changes', () => {
     expect(world.hypersona.storages.calendars(family)[0]!.link).toBe('https://new.example.org/a.ics')
     expect((await page.home()).calendars[0]).toMatchObject({ state: 'following', site: 'new.example.org' })
     expect(names()).toEqual(['other'])
+  })
+
+  it('asks Hypersona to take the version of the kind that a change is written in', async () => {
+    const id = await page.add(LINK)
+    const asked: (string | null)[][] = []
+    world.hypersona.storages.before = ({ method, headers }) => {
+      if (method === 'PUT') asked.push([headers.get('Prefer'), headers.get('Link')])
+      return undefined
+    }
+    await page.ask('PATCH', `/calendars/${id}`, { colour: 'green' })
+    world.web.set(LINK, file('match 2027-01-12T20:00', ...NEXT.slice(1)))
+    await world.pass(1.2 * HOUR)
+    const conformsTo = ({ iri }: { iri: string }) => ['set-linkset', `<${iri}>; rel="http://purl.org/dc/terms/conformsTo"`]
+    // The colour, the event, and what the calendar notes about its update.
+    expect(asked).toEqual([SYNCED_CALENDAR, EVENT, SYNCED_CALENDAR].map(conformsTo))
   })
 
   it('changes the name and the colour, and leaves everything else', async () => {
