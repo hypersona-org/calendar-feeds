@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/hypersona-org/calendar-feeds/compare/v0.2.0...v0.2.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* move to @hypersona-org/sdk 0.18.1, so a change moves a document to the version it was written for ([#19](https://github.com/hypersona-org/calendar-feeds/issues/19)) ([5a0a7a4](https://github.com/hypersona-org/calendar-feeds/commit/5a0a7a4b295d262c9355b240a805da308652f100))
+
 ## [0.2.0](https://github.com/hypersona-org/calendar-feeds/compare/v0.1.1...v0.2.0) (2026-12-28)
 
 
