@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/hypersona-org/calendar-feeds/compare/v0.1.1...v0.2.0) (2026-12-28)
+
+
+### Features
+
+* change a calendar's name, colour and folder ([#18](https://github.com/hypersona-org/calendar-feeds/issues/18)) ([7580857](https://github.com/hypersona-org/calendar-feeds/commit/75808579766a21aaa29061d2d75d989710c42527))
+* show a new calendar at once, and its events as they come in ([#16](https://github.com/hypersona-org/calendar-feeds/issues/16)) ([8bf45a0](https://github.com/hypersona-org/calendar-feeds/commit/8bf45a0e75eb76ca47a459aa9b88d8b8baac873c))
+
 ## [0.1.1](https://github.com/hypersona-org/calendar-feeds/compare/v0.1.0...v0.1.1) (2026-12-28)
 
 
