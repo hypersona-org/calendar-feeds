@@ -1,7 +1,7 @@
 {
   "name": "calendar-feeds",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Calendar Feeds keeps the calendars you follow up to date in your own Hypersona, also while you are away.",
   "license": "Apache-2.0",
   "type": "module",
